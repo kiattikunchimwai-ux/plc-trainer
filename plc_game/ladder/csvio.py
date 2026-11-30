@@ -1,4 +1,8 @@
-"""อ่านไฟล์ CSV ของ GX Works3: UTF-16 คั่นด้วย Tab, operand ตัวที่ 2 เป็นต้นไปอยู่แถวต่อเนื่อง (ยืนยันกับ 1.110Q)."""
+"""อ่านไฟล์ CSV ของ GX Works3/GX Works2: UTF-16 คั่นด้วย Tab, operand ตัวที่ 2 เป็นต้นไปอยู่แถวต่อเนื่อง (ยืนยันกับ GX3 1.110Q).
+
+GX Works2 ต่างที่หัวตาราง ("I/O(Device)" ไม่มีเว้นวรรค, "PLC Information:" แทน "Module Type Information:")
+— แปลงคำสั่ง FX3 → FX5 ใน ladder/gx2.py
+"""
 from __future__ import annotations
 
 import csv
@@ -35,6 +39,7 @@ class Program:
     instrs: list[Instr] = field(default_factory=list)
     comments: dict[int, str] = field(default_factory=dict)     # ลำดับคำสั่ง → line statement ที่อยู่ก่อนหน้า
     dropped: int = 0                                           # P/I statement, note ที่ไม่ได้เก็บ
+    source: str = "GX Works3"                                  # โปรแกรมที่ส่งออกไฟล์
 
     @property
     def xy_base(self) -> int:
@@ -61,15 +66,16 @@ def parse(text: str, allow_empty: bool = False) -> Program:
     start = next((i for i, r in enumerate(rows) if r and r[0].strip() == HEADER), None)
     if start is None:
         raise LadderError(tr("ไม่ใช่ไฟล์ ladder ของ GX Works3 (ไม่พบหัวตาราง Step No.) — ใช้ Edit → Export to File"))
-    head = [c.strip() for c in rows[start]]
+    head = [c.replace(" ", "").lower() for c in rows[start]]
     try:
-        c_op, c_dev = head.index("Instruction"), head.index("I/O (Device)")
+        c_op, c_dev = head.index("instruction"), head.index("i/o(device)")
     except ValueError:
         raise LadderError(tr("หัวตารางในไฟล์ไม่ครบ (ต้องมี Instruction และ I/O (Device))")) from None
     prog = Program(name=rows[0][0].strip() if start and rows[0] else "")
     for r in rows[:start]:
-        if r and r[0].startswith("Module Type") and len(r) > 1:
+        if r and r[0].startswith(("Module Type", "PLC Information", "CPU Type")) and len(r) > 1:
             prog.module = r[1].strip()
+            prog.source = "GX Works2" if r[0].startswith("PLC Information") else prog.source
     out: list[list] = []
     for n, r in enumerate(rows[start + 1:], start + 2):
         r = r + [""] * (len(head) - len(r))
@@ -107,10 +113,14 @@ def load_csv(path, allow_empty: bool = False) -> Program:
         raise LadderError(tr("รูปแบบ CSV ไม่ถูกต้อง: {0}", e)) from None
 
 
-def to_csv(prog: Program) -> bytes:
-    """CSV แบบเดียวกับที่ GX Works3 ส่งออก (เลข step เรียงลำดับ — GX คำนวณใหม่ตอนนำเข้า)."""
-    rows = [[prog.name or "ladder"], ["Module Type Information:", prog.module],
-            [HEADER, "Line Statement", "Instruction", "I/O (Device)", "Blank", "P/I Statement", "Note"]]
+def to_csv(prog: Program, gx2: bool = False) -> bytes:
+    """CSV แบบเดียวกับที่ GX Works3 ส่งออก (เลข step เรียงลำดับ — GX คำนวณใหม่ตอนนำเข้า) · gx2=True ใช้หัวตารางของ GX Works2."""
+    if gx2:
+        rows = [[prog.name or "MAIN"], ["PLC Information:", prog.module],
+                [HEADER, "Line Statement", "Instruction", "I/O(Device)", "Blank", "PI Statement", "Note"]]
+    else:
+        rows = [[prog.name or "ladder"], ["Module Type Information:", prog.module],
+                [HEADER, "Line Statement", "Instruction", "I/O (Device)", "Blank", "P/I Statement", "Note"]]
     for k, i in enumerate(prog.instrs):
         if k in prog.comments:
             rows.append([str(k), prog.comments[k], "", "", "", "", ""])
@@ -122,13 +132,13 @@ def to_csv(prog: Program) -> bytes:
     return b"\xff\xfe" + buf.getvalue().encode("utf-16-le")
 
 
-def save_csv(path, prog: Program) -> None:
+def save_csv(path, prog: Program, gx2: bool = False) -> None:
     """เขียนไฟล์ชั่วคราวแล้วแทนที่ — ไฟดับกลางคันไฟล์เดิมไม่เสีย."""
     p = Path(path)
     tmp = p.with_name(p.name + ".tmp")
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_bytes(to_csv(prog))
+        tmp.write_bytes(to_csv(prog, gx2))
         os.replace(tmp, p)
     except OSError as e:
         tmp.unlink(missing_ok=True)

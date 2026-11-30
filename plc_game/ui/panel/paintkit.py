@@ -95,8 +95,14 @@ def screw(p, x, y, r=2.6, angle=35.0):
     p.drawLine(QPointF(x - dx, y - dy), QPointF(x + dx, y + dy))
 
 
+BEZEL_HOOK = None      # ตั้งชั่วคราวระหว่างวาดอุปกรณ์ที่เลือกยี่ห้อ (ui/panel/skins.bezel_hook)
+
+
 def bezel(p, c: QPointF, rad: float, ring=3.5):
     """ฝาครอบโครเมียมแบบปุ่ม 22 mm (วงแหวนเงา + ร่องดำด้านใน)."""
+    if BEZEL_HOOK is not None:
+        BEZEL_HOOK(p, c, rad)
+        return
     p.setPen(QPen(INK, 1))
     p.setBrush(chrome_ring(c, rad))
     p.drawEllipse(c, rad, rad)

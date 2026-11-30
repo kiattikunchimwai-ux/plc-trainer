@@ -33,16 +33,27 @@ def stars_text(n: int) -> str:
     return STAR * n + "☆" * (3 - n)
 
 
+def card_html(title: str, lines, col: str, step=None) -> str:
+    """การ์ด 1 เรื่อง: แถบสีซ้าย + หัวข้อ + ข้อความสั้น + ปุ่มไปที่ rung (ถ้ามี)."""
+    body = "".join(f"<div style='margin-top:3px; color:{theme.TEXT}'>• {_esc(s)}</div>" for s in lines)
+    go = (f"<div style='margin-top:5px'><a href='step:{step}' style='color:{theme.ACCENT2}; text-decoration:none'>"
+          + tr("➜ ไปที่ rung นี้") + "</a></div>") if step is not None else ""
+    return (f"<table width='100%' cellspacing='0' cellpadding='6' style='margin:0 0 6px 0' bgcolor='#232A33'><tr>"
+            f"<td width='4' bgcolor='{col}'></td><td><b style='color:{col}'>{_esc(title)}</b>{body}{go}</td></tr></table>")
+
+
 def findings_html(findings, link=False) -> str:
     out = []
     for f in findings:
         col = LEVEL_HTML.get(f.level, theme.TEXT)
-        items = "".join(f"<li>{_esc(s)}</li>" for s in f.lines)
-        head = f"<b style='color:{col}'>{_esc(f.title)}</b>"
-        if link and f.step is not None:
-            head = f"<a href='step:{f.step}' style='color:{col}'>{head}</a>"
-        out.append(f"<p style='margin:6px 0 2px 0'>{head}</p>"
-                   + (f"<ul style='margin:0 0 0 -18px'>{items}</ul>" if items else ""))
+        out.append(card_html(f.title, f.lines, col, f.step if link else None))
+    return "".join(out)
+
+
+def hints_html(hs) -> str:
+    out = [card_html(h.title, [h.text], "#FFD43B" if h.level < 3 else "#74C0FC", h.step) for h in hs if h]
+    if hs and hs[-1] and hs[-1].level < 3:
+        out.append(f"<p style='color:{theme.TEXT_DIM}'>" + tr("กด 💡 ใบ้ อีกครั้งเพื่อดูขั้นถัดไป") + "</p>")
     return "".join(out)
 
 
@@ -159,6 +170,11 @@ class LevelPanel(QWidget):
         t.setStyleSheet("font-weight:bold;")
         hr.addWidget(t)
         hr.addStretch(1)
+        self.btn_hint = QPushButton(tr("💡 ใบ้"))
+        self.btn_hint.setToolTip(tr("ใบ้ทีละขั้น: แนวคิด → ใช้อะไร → แก้ตรงไหนใน ladder (ไม่บอกเฉลยทั้งหมด · ปิดในโหมดสอบ)"))
+        self.btn_hint.clicked.connect(self.show_hint)
+        hr.addWidget(self.btn_hint)
+        self._hint_key, self._hint_level = None, 0
         bl.addLayout(hr)
         self.ai = QTextBrowser()
         self.ai.setOpenLinks(False)
@@ -677,6 +693,48 @@ class LevelPanel(QWidget):
         self._sync_buttons()
 
     # ---------- AI ----------
+    def _fail_outs(self) -> set[str]:
+        """output ในข้อที่ตรวจไม่ผ่านครั้งล่าสุด."""
+        r, out = self.last_runner, set()
+        if r is None or not self.level:
+            return out
+        for x in getattr(r, "results", []):
+            if x.passed or x.skipped:
+                continue
+            try:
+                st = self.level.cases[x.case_index].steps[x.step_index]
+            except IndexError:
+                continue
+            out |= {c.addr for c in st.conds}
+        return out
+
+    def show_hint(self):
+        """กดซ้ำ = ใบ้ขั้นถัดไปของเรื่องเดิม (สูงสุด 3 ขั้น)."""
+        from ..ai import hints
+        if not self.ai_enabled:
+            self.ai.setHtml(AI_LOCKED_HTML)
+            return
+        if not self.level or self.level.is_fault_hunt:
+            self.ai.setHtml(f"<p style='color:{theme.TEXT_DIM}'>" + tr("เลือกด่านก่อน แล้วกด 💡 ใบ้") + "</p>")
+            return
+        p = spec.analyze_spec(self.level, self._devices(), self.xy_base)
+        f = hints.pick(p, self._fail_outs())
+        if f is None:
+            self.ai.setHtml(f"<p style='color:{theme.TEXT_DIM}'>" + tr("ยังอ่านเงื่อนไขของด่านนี้ไม่ออก — ดูโจทย์และผลรายข้อด้านบน") + "</p>")
+            return
+        key = (self.level.id, f.kind, f.out, f.other)
+        self._hint_level = min(self._hint_level + 1, hints.MAX_LEVEL) if key == self._hint_key else 1
+        self._hint_key = key
+        self._read_ladder()
+        L = None
+        if self.program is not None:
+            try:
+                L = Ladder(self.program, self.xy_base)
+            except Exception:  # noqa: BLE001 — ladder แปลก ๆ ใบ้ได้แค่ระดับ 1–2
+                L = None
+        self.ai.setHtml(hints_html([hints.hint(p, i, L, fact=f) for i in range(1, self._hint_level + 1)]))
+        self.message.emit(tr("💡 ใบ้ขั้น {0}/3", self._hint_level))
+
     def analyze_live(self, history):
         if not self.ai_enabled:
             self.ai.setHtml(AI_LOCKED_HTML)

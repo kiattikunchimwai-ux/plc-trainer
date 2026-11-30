@@ -447,8 +447,9 @@ class LadderDoc:
     def _first(f) -> bool:
         return _index(f[1], f[0].uid) == 0
 
-    def add_parallel(self, uid: int, node: Leaf | None = None, last_uid: int | None = None) -> int | None:
-        """ขนานชิ้น uid (ถึง last_uid ใน Series เดียวกัน) ด้วยหน้าสัมผัสใหม่."""
+    def add_parallel(self, uid: int, node: Leaf | None = None, last_uid: int | None = None,
+                     kids: list | None = None) -> int | None:
+        """ขนานชิ้น uid (ถึง last_uid ใน Series เดียวกัน) ด้วยหน้าสัมผัสใหม่ (หรือกิ่ง kids ที่มีอยู่แล้ว)."""
         f = self.find(uid)
         if not f or not isinstance(f[2], Series):
             return None
@@ -460,19 +461,82 @@ class LadderDoc:
         i, j = min(i, j), max(i, j)
         if any(isinstance(x, Inline) for x in box[i:j + 1]):
             return None
+        if kids and isinstance(kids[0], Inline):
+            return None
         node = node or Leaf()
         self._mark()
         _, box, owner = self.find(uid)
         grp = box[i:j + 1]
+        new = Series(list(kids) if kids else [node])
         if len(grp) == 1 and isinstance(grp[0], Parallel):
-            grp[0].kids.append(Series([node]))
+            grp[0].kids.append(new)
         else:
             up = self._parent_parallel(owner)
             if up is not None and i == 0 and j == len(box) - 1:
-                up.kids.insert(_index(up.kids, owner.uid) + 1, Series([node]))       # ทั้งกิ่ง → เพิ่มกิ่งข้าง ๆ
+                up.kids.insert(_index(up.kids, owner.uid) + 1, new)       # ทั้งกิ่ง → เพิ่มกิ่งข้าง ๆ
             else:
-                box[i:j + 1] = [Parallel([Series(grp), Series([node])])]
-        return node.uid
+                box[i:j + 1] = [Parallel([Series(grp), new])]
+        first = new.kids[0]
+        while isinstance(first, (Parallel, Series)):
+            first = first.kids[0]
+        return first.uid
+
+    def loose_rung(self, n: int) -> bool:
+        """rung ที่มีแต่หน้าสัมผัส ยังไม่มีคอยล์ (แบบวางหน้าสัมผัสไว้แถวล่างใน GX ก่อนลากเส้นต่อ)."""
+        if not 0 <= n < len(self.rungs) or self.rungs[n].is_raw or is_blank(self.rungs[n]):
+            return False
+        b = self.rungs[n].body
+        return all(isinstance(o, Coil) and o.op == "OUT" and o.args == (BLANK,) for o in b.outs) \
+            and not isinstance(b.cond.kids[0], Inline)
+
+    def join_rung(self, n: int, uid: int, last_uid: int | None = None) -> int | None:
+        """ย้ายหน้าสัมผัสของ rung n (ที่ยังไม่มีคอยล์) ไปขนานใต้ชิ้น uid..last_uid แล้วลบ rung n (undo ครั้งเดียว)."""
+        if not self.loose_rung(n) or self.rung_of(uid) in (n, -1):
+            return None
+        src = self.rungs[n]
+        got = self.add_parallel(uid, None, last_uid, kids=src.body.cond.kids)
+        if got is None:
+            return None
+        self.rungs = [r for r in self.rungs if r is not src] or [new_rung()]
+        return got
+
+    def parallels_around(self, uid: int) -> list[int]:
+        """uid ของก้อนขนานที่ครอบชิ้น uid (ชั้นในสุดก่อน)."""
+        out, f = [], self.find(uid)
+        while f and isinstance(f[2], Series):
+            p = self._parent_parallel(f[2])
+            if p is None:
+                break
+            out.append(p.uid)
+            f = self.find(p.uid)
+        return out
+
+    def move_edge(self, uid: int, side: str, grow: bool) -> bool:
+        """เลื่อนขอบก้อนขนาน uid แบบลากเส้นใน GX: side "R"/"L"; grow = ดึงชิ้นถัดไปเข้ากิ่งบน, ไม่ grow = ดันชิ้นริมกิ่งบนออก."""
+        f = self.find(uid)
+        if not f or not isinstance(f[0], Parallel) or not isinstance(f[2], Series):
+            return False
+        par, box, _ = f
+        i, top = _index(box, uid), par.kids[0].kids
+        if grow:
+            j = i + 1 if side == "R" else i - 1
+            if not 0 <= j < len(box) or side == "L" and isinstance(box[j], Inline):
+                return False                              # INV ขึ้นต้นกิ่งไม่ได้
+        elif len(top) < 2 or side == "L" and isinstance(top[1], Inline):
+            return False
+        n = self.rung_of(uid)
+        self._mark()
+        par, box, _ = self.find(uid)
+        top = par.kids[0].kids
+        if grow:
+            x = box.pop(j)
+            top.append(x) if side == "R" else top.insert(0, x)
+        else:
+            x = top.pop() if side == "R" else top.pop(0)
+            i = _index(box, uid)
+            box.insert(i + 1 if side == "R" else i, x)
+        self._tidy(n)
+        return True
 
     def _parent_parallel(self, s: Series):
         for r in self.rungs:

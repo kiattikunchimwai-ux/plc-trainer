@@ -5,7 +5,8 @@ from collections import defaultdict
 
 from ..i18n import tr
 from .check import number
-from .model import CALLS, JUMPS, RETS, Ladder, base_func, is_label, is_wide
+from . import ext
+from .model import CALLS, JUMPS, LOOPS, RETS, Ladder, base_func, digits, is_label, is_wide
 from .sim import Sim, k_rise
 
 ALWAYS = {"SM400": 1, "SM401": 0, "SM8000": 1, "SM8001": 0}
@@ -16,6 +17,25 @@ MAX_DT = 1.0                                                          # เค�
 
 
 MAX_CALL = 16
+MAX_LOOP = 16                                                         # FOR ซ้อนได้กี่ชั้น
+
+
+def _offset(a, n: int, base: int):
+    """operand ที่เลื่อนไป n ตัว (index Z): D10+Z0, K4M0+Z0, X0+Z0 (ฐานของโปรแกรม)."""
+    if not isinstance(a, tuple) or n == 0:
+        return a
+    if a[0] == "K":
+        head = a[1][:2]
+        bits = ext.seq((a[2][0][0] if a[2][0][0] in "XYMLBFV" else "SM", a[2][0]), n + 1, base)
+        first = bits[-1]
+        return digits(head + first, base, base)
+    k, name = a[:2]
+    if k in ("X", "Y"):
+        return k, ext.seq(a, n + 1, base)[-1]
+    num = int(name[len(k):]) + n
+    if num < 0:
+        raise ValueError(name)
+    return k, f"{k}{num}"
 
 
 class RuntimeFault(Exception):
@@ -63,6 +83,7 @@ class Runtime(Sim):
         self.first = True
         self._k = -1
         self.labels = {i.op: k for k, i in enumerate(ladder.instrs) if is_label(i.op)}
+        self._loops: list[list[int]] = []          # [คำสั่งหลัง FOR, รอบที่เหลือ]
 
     def scan(self, dt: float):
         dt = min(max(dt, 0.0), MAX_DT)
@@ -73,8 +94,27 @@ class Runtime(Sim):
             self.mem[n] = v if self.first else 1 - v
         for n, p in CLOCK.items():
             self.mem[n] = int(self.elapsed % p >= p / 2)
+        self._loops = []
         super().scan(dt)
         self.first = False
+
+    # ---------- index Z ----------
+    def _args(self, k):
+        idx = self.L.index.get(k)
+        if not idx:
+            return self.L.args[k]
+        args = list(self.L.args[k])
+        for i, z in idx.items():
+            try:
+                args[i] = _offset(args[i], int(self.mem[z] or 0), self.L.app_base)
+            except (ValueError, TypeError, IndexError):
+                raise RuntimeFault(k, tr("{0}: index {1} ชี้นอกช่วง device", self.L.instrs[k].text, z)) from None
+        return args
+
+    def _effects(self, k, args):
+        if k in self.L.index:
+            return self.L.effects_of(self.L.instrs[k].op, args)
+        return self.L.effects(k)
 
     def _acc_op(self, k):
         return False
@@ -86,6 +126,8 @@ class Runtime(Sim):
             back, s, m = frames.pop()
             st[:], mps[:] = s, m
             return back
+        if op in LOOPS:
+            return self._loop(k, op, pc)
         if op not in JUMPS | CALLS:
             return pc
         c = 1
@@ -102,6 +144,23 @@ class Runtime(Sim):
         st.clear()
         mps.clear()
         return self.labels[self.L.instrs[k].args[0]] + 1
+
+    def _loop(self, k, op, pc):
+        """FOR n … NEXT: ทำซ้ำ n รอบใน scan เดียว (n ≤ 0 = 1 รอบ เหมือน GX)."""
+        if op == "FOR":
+            if len(self._loops) >= MAX_LOOP:
+                raise RuntimeFault(k, tr("FOR ซ้อนเกิน {0} ชั้น", MAX_LOOP))
+            n = self._word(self._args(k)[0]) if self.L.args[k] else 1
+            self._loops.append([pc, max(int(n or 1), 1)])
+            return pc
+        if not self._loops:
+            raise RuntimeFault(k, tr("NEXT ไม่มี FOR คู่กัน"))
+        top = self._loops[-1]
+        top[1] -= 1
+        if top[1] > 0:
+            return top[0]
+        self._loops.pop()
+        return pc
 
     def _runaway(self, k):
         raise RuntimeFault(k, tr("ladder วนไม่จบใน 1 scan (ตรวจ CJ/JMP ที่กระโดดย้อนกลับ): {0}", self.L.instrs[k].text))

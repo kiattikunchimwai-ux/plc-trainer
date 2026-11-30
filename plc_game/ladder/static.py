@@ -5,6 +5,7 @@ import re
 
 from ..ai.analyzer import Finding
 from ..i18n import tr
+from . import ext as _ext
 from .model import ARITH, Ladder, base_func
 
 
@@ -20,13 +21,23 @@ def _f(title, lines, level, step=None) -> Finding:
     return Finding(title, lines, level, kind="ladder", step=step)
 
 
-ACCUMULATE = {p + f for p in ("", "D") for f in {"INC", "DEC", "BCD", "BIN"} | ARITH}
+ACCUMULATE = {p + f for p in ("", "D") for f in {"INC", "DEC", "BCD", "BIN"} | ARITH} | _ext.ACCUMULATE
+
+
+def in_loop(L: Ladder, k: int) -> bool:
+    """คำสั่งอยู่ระหว่าง FOR … NEXT (ตั้งใจทำซ้ำในรอบ เช่น INC Z0)."""
+    depth = 0
+    for j in range(k):
+        op = L.instrs[j].op
+        depth += op == "FOR"
+        depth -= op == "NEXT" and depth > 0
+    return depth > 0
 
 
 def is_accumulating(L: Ladder, k: int) -> bool:
     """INC / DEC / D0+K1→D0 แบบไม่มี P (ผลย้อนเข้าค่าต้นทาง) — ทำซ้ำทุก scan ที่เงื่อนไขจริง."""
     f, pulse = base_func(L.instrs[k].op)
-    if pulse or f not in ACCUMULATE:
+    if pulse or f not in ACCUMULATE or in_loop(L, k):
         return False
     w, r, ok = L.effects(k)
     if not ok or not w:

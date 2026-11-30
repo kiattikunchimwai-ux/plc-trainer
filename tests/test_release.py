@@ -61,8 +61,8 @@ def test_version_json_parses_in_both_languages(monkeypatch):
 
 
 def test_release_notes_and_readme():
-    notes = mr.release_notes("1.2.3", "o/r", "- ไทย", "- en", "PLCTrainer-1.2.3-win64.zip", "f" * 64)
-    assert "https://github.com/o/r/releases/download/v1.2.3/PLCTrainer-1.2.3-win64.zip" in notes
+    notes = mr.release_notes("1.2.3", "o/r", "- ไทย", "- en", "Logiq-1.2.3-win64.zip", "f" * 64)
+    assert "https://github.com/o/r/releases/download/v1.2.3/Logiq-1.2.3-win64.zip" in notes
     assert "Run anyway" in notes and "Mitsubishi" in notes
     assert "https://github.com/o/r/releases/latest" in mr.repo_readme("o/r")
 
@@ -74,11 +74,11 @@ def _zip(path, files):
 
 
 def test_zip_problems(tmp_path):
-    good = {"PLCTrainer/PLCTrainer.exe": "x", "PLCTrainer/_internal/plc_game/config.yaml": f'update_url: "{URL}"\n'}
+    good = {"Logiq/Logiq.exe": "x", "Logiq/_internal/plc_game/config.yaml": f'update_url: "{URL}"\n'}
     _zip(tmp_path / "ok.zip", good)
     assert mr.zip_problems(tmp_path / "ok.zip", URL) == []
-    _zip(tmp_path / "bad.zip", {**good, "PLCTrainer/_internal/plc_game/config.yaml": 'update_url: ""\n',
-                                "PLCTrainer/_internal/panels/scores.json": "{}"})
+    _zip(tmp_path / "bad.zip", {**good, "Logiq/_internal/plc_game/config.yaml": 'update_url: ""\n',
+                                "Logiq/_internal/panels/scores.json": "{}"})
     probs = mr.zip_problems(tmp_path / "bad.zip", URL)
     assert len(probs) == 2
 
@@ -97,9 +97,9 @@ def test_main_skip_build_end_to_end(monkeypatch, tmp_path):
     cfg.write_text("backend: mock\nupdate_url: \"\"\n", encoding="utf-8")
     dist = tmp_path / "dist"
     dist.mkdir()
-    zname = f"PLCTrainer-{__version__}-win64.zip"
-    _zip(dist / zname, {"PLCTrainer/PLCTrainer.exe": "x",
-                        "PLCTrainer/_internal/plc_game/config.yaml": f'update_url: "{URL}"\n'})
+    zname = f"Logiq-{__version__}-win64.zip"
+    _zip(dist / zname, {"Logiq/Logiq.exe": "x",
+                        "Logiq/_internal/plc_game/config.yaml": f'update_url: "{URL}"\n'})
     monkeypatch.setattr(mr, "CONFIG", cfg)
     monkeypatch.setattr(mr, "DIST", dist)
     monkeypatch.setattr(mr, "HASHES", tmp_path / "hashes.json")
@@ -120,7 +120,9 @@ def test_site_template_renders(tmp_path):
     src = ROOT / "site"
     html = mr.render_site((src / "index.html").read_text(encoding="utf-8"), "someone/plc-trainer", "1.2.3", 74_745_485)
     assert "https://github.com/someone/plc-trainer/releases/latest" in html
-    assert "PLCTrainer-1.2.3-win64.zip · 75 MB" in html and "แม่แบบเว็บ" not in html
+    assert "zip (75 MB)" in html and "แม่แบบเว็บ" not in html
+    assert "https://github.com/someone/plc-trainer/releases/latest/download/Logiq-1.2.3-setup.exe" in html
+    assert "Logiq-1.2.3-portable.exe" in html
     # Facebook/LINE ต้องการลิงก์รูปแบบเต็ม
     assert '<meta property="og:image" content="https://someone.github.io/plc-trainer/img/og.png">' in html
     assert (src / "img" / "og.png").exists()
@@ -148,10 +150,10 @@ def test_load_config_merges_user_over_bundled(monkeypatch, tmp_path):
 def test_record_hashes(tmp_path):
     from plc_game.paths import content_hash
     z, dst = tmp_path / "a.zip", tmp_path / "h.json"
-    _zip(z, {"PLCTrainer/_internal/levels/01_a.yaml": "id: a", "PLCTrainer/_internal/panels/x.plcpanel": "{}",
-             "PLCTrainer/_internal/plc_game/config.yaml": "x", "PLCTrainer/PLCTrainer.exe": "x"})
+    _zip(z, {"Logiq/_internal/levels/01_a.yaml": "id: a", "Logiq/_internal/panels/x.plcpanel": "{}",
+             "Logiq/_internal/plc_game/config.yaml": "x", "Logiq/Logiq.exe": "x"})
     assert mr.record_hashes(z, dst) == 2 and mr.record_hashes(z, dst) == 0
-    _zip(z, {"PLCTrainer/_internal/levels/01_a.yaml": "id: b"})
+    _zip(z, {"Logiq/_internal/levels/01_a.yaml": "id: b"})
     assert mr.record_hashes(z, dst) == 1                       # ของรุ่นก่อนยังอยู่
     d = json.loads(dst.read_text(encoding="utf-8"))
     assert d["levels/01_a.yaml"] == [content_hash(b"id: a"), content_hash(b"id: b")] and len(d) == 2

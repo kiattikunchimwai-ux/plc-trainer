@@ -11,11 +11,12 @@ CONTACT = re.compile(r"^(LD|AND|OR|AN|OR)(I|P|F|PI|FI)?$")
 CONTACT_OPS = {a + b: (a, b) for a in ("LD", "AND", "OR") for b in ("", "I", "P", "F", "PI", "FI")}
 CONTACT_OPS.pop("ANDI")
 CONTACT_OPS["ANI"] = ("AND", "I")
-COMPARE = re.compile(r"^(LD|AND|OR)(D?(?:=|<>|>=|<=|>|<))$")
+COMPARE = re.compile(r"^(LD|AND|OR)([DE]?(?:=|<>|>=|<=|>|<))$")        # E = ทศนิยม
 OTHER_CONTACT = re.compile(r"^(LD|AND|OR)(?!B$).+$")
 STACK_OPS = {"ANB", "ORB", "MPS", "MRD", "MPP", "INV", "MEP", "MEF"}
 FLOW_OPS = {"CJ", "CJP", "SCJ", "JMP", "CALL", "CALLP", "RET", "SRET", "IRET", "FOR", "NEXT", "BREAK", "GOEND",
             "FCALL", "XCALL", "ECALL", "STL", "RETSTL", "STEP", "BLOCK"}
+LOOPS = {"FOR", "NEXT"}                           # PLC ในตัวรันได้ (ตัวจำลอง 3 ค่าทำรอบเดียว)
 JUMPS = {"CJ", "CJP", "JMP"}                       # ที่ PLC ในตัวรันได้ (การวินิจฉัยยังไม่จำลอง)
 CALLS = {"CALL", "CALLP"}
 RETS = {"RET", "SRET"}
@@ -25,12 +26,16 @@ KNOWN_FUNC = {"MOV", "INC", "DEC", "FMOV", "BMOV", "BCD", "BIN"} | ARITH
 WIDE_FUNC = {"D" + f for f in {"MOV", "INC", "DEC", "BCD", "BIN"} | ARITH}       # 32 บิต: ใช้ word คู่ (ตัวล่าง, ตัวถัดไป)
 KNOWN_FUNC |= WIDE_FUNC
 WIDE_WORDS = {"D", "W", "SD"}
+from . import ext as _ext                                       # noqa: E402  คำสั่งเพิ่ม (เฟส 4)
+EXT_FUNC = set(_ext.OPS)
+ALL_FUNC = KNOWN_FUNC | EXT_FUNC
 
-_DEV = re.compile(r"^(SM|SD|ST|X|Y|M|D|L|B|W|T|C|F|V)([0-9A-F]+)$")
+_DEV = re.compile(r"^(SM|SD|ST|X|Y|M|D|L|B|W|T|C|F|V|Z)([0-9A-F]+)$")
+_INDEX = re.compile(r"^(.+?)Z(\d+)$")                           # D10Z0 = D(10+Z0)
 BITS = {"X", "Y", "M", "L", "B", "SM", "TS", "CS", "STS", "F", "V"}
 HEX_KINDS = {"B", "W"}
 _DIGIT = re.compile(r"^K([1-8])((?:SM|X|Y|M|L|B|F|V)[0-9A-F]+)$")
-DIGIT_OPS = KNOWN_FUNC - {"FMOV", "BMOV"}       # คำสั่งที่ใช้ K4X0 ได้ (ที่เหลือถือว่าอ่านไม่ออก)
+DIGIT_OPS = KNOWN_FUNC - {"FMOV", "BMOV"} | _ext.DIGIT_OK      # คำสั่งที่ใช้ K4X0 ได้ (ที่เหลือถือว่าอ่านไม่ออก)
 
 
 def join_op(kind: str, mod: str) -> str:
@@ -62,9 +67,11 @@ def digits(arg: str, file_base: int, app_base: int) -> tuple[str, str, tuple[str
     return "K", f"K{m.group(1)}{name}", bits
 
 
-def constant(arg: str, wide: bool = False) -> int | None:
+def constant(arg: str, wide: bool = False) -> int | float | None:
     half = 1 << (31 if wide else 15)
     try:
+        if arg[0] == "E" and len(arg) > 1 and (arg[1].isdigit() or arg[1] in "+-."):
+            return float(arg[1:])                                     # ค่าคงที่ทศนิยม E1.5
         if arg[0] == "K":
             return int(arg[1:])
         if arg[0] == "H":
@@ -77,9 +84,9 @@ def constant(arg: str, wide: bool = False) -> int | None:
 
 def base_func(op: str) -> tuple[str, bool]:
     """(คำสั่ง, ทำเฉพาะขอบขาขึ้นไหม)  MOVP → (MOV, True)."""
-    if op in KNOWN_FUNC:
+    if op in ALL_FUNC:
         return op, False
-    if op.endswith("P") and op[:-1] in KNOWN_FUNC:
+    if op.endswith("P") and op[:-1] in ALL_FUNC:
         return op[:-1], True
     return op, False
 
@@ -91,7 +98,7 @@ def is_label(op: str) -> bool:
 def is_wide(op: str) -> bool:
     """คำสั่ง 32 บิตที่รู้จัก (DMOV, D+, LDD= ...)."""
     m = COMPARE.match(op)
-    return m.group(2)[0] == "D" if m else base_func(op)[0] in WIDE_FUNC
+    return m.group(2)[0] in "DE" if m else base_func(op)[0] in WIDE_FUNC | _ext.WIDE_ARGS
 
 
 def kind_of(op: str) -> str:
@@ -131,11 +138,18 @@ class Ladder:
         self.instrs: list[Instr] = prog.instrs
         self.kinds = [kind_of(i.op) for i in self.instrs]
         self.args: list[list[tuple[str, str] | int | None]] = []
-        for ins in self.instrs:
+        self.index: dict[int, dict[int, str]] = {}    # คำสั่ง → {ลำดับ operand: "Z0"} (index ใช้ตอนรัน)
+        for k, ins in enumerate(self.instrs):
             row = []
-            for a in ins.args:
+            for i, a in enumerate(ins.args):
                 c = constant(a, is_wide(ins.op))
-                row.append(c if c is not None else digits(a, prog.xy_base, app_base) or resolve(a, prog.xy_base, app_base))
+                r = c if c is not None else digits(a, prog.xy_base, app_base) or resolve(a, prog.xy_base, app_base)
+                m = _INDEX.match(a) if r is None else None
+                if m:
+                    r = digits(m.group(1), prog.xy_base, app_base) or resolve(m.group(1), prog.xy_base, app_base)
+                    if r is not None:
+                        self.index.setdefault(k, {})[i] = "Z" + str(int(m.group(2)))
+                row.append(r)
             self.args.append(row)
         self.unknown_ops: list[int] = []
         self.flow = [k for k, kd in enumerate(self.kinds) if kd == "flow"]
@@ -177,8 +191,13 @@ class Ladder:
 
     def effects(self, k: int) -> tuple[list[str], list[str], bool]:
         """(ที่เขียน, ที่อ่าน, รู้จักคำสั่งครบไหม) ของคำสั่ง output."""
-        ins, args = self.instrs[k], self.args[k]
-        op, a0 = ins.op, (args[0] if args else None)
+        w, r, ok = self.effects_of(self.instrs[k].op, self.args[k])
+        for i, z in self.index.get(k, {}).items():   # มี index: อ่าน Z ด้วย (ปลายทางจริงรู้ตอนรัน)
+            r = r + [z]
+        return w, r, ok
+
+    def effects_of(self, op: str, args) -> tuple[list[str], list[str], bool]:
+        a0 = args[0] if args else None
         if base_func(op)[0] not in DIGIT_OPS and any(isinstance(a, tuple) and a[0] == "K" for a in args):
             names = [n for a in args if isinstance(a, tuple) for n in dict.fromkeys([bit_name(a), *cells(a)]) if a[0] != "K" or n in a[2]]
             return names, names, False
@@ -203,8 +222,12 @@ class Ladder:
         if op == "MCR":
             return [], [], True
         f, _ = base_func(op)
+        if f in EXT_FUNC:
+            e = _ext.effects(f, args, self.app_base) if all(a is not None for a in args) else None
+            if e is not None:
+                return e[0], e[1], True
         words = [a for a in args if isinstance(a, tuple)]
-        ok = all(a is not None for a in args) and all(a[0] not in BITS for a in words)
+        ok = all(a is not None for a in args) and all(a[0] not in BITS for a in words) and f not in EXT_FUNC
         if any(a[0] == "K" and not fits(a, f in WIDE_FUNC) for a in words):
             ok = False
         if f in WIDE_FUNC:

@@ -1,0 +1,229 @@
+{
+  "version": 1,
+  "name": "เดินสายกลับทางมอเตอร์ 3 เฟส",
+  "devices": [
+    {
+      "kind": "supply3",
+      "x": -60,
+      "y": 40,
+      "props": {
+        "label": "3~ 380V"
+      },
+      "id": "src"
+    },
+    {
+      "kind": "breaker",
+      "x": 170,
+      "y": 40,
+      "props": {
+        "label": "Q1",
+        "address": "X12",
+        "addr_motor": "",
+        "brand": "schneider"
+      },
+      "id": "q1"
+    },
+    {
+      "kind": "contactor",
+      "x": 120,
+      "y": 210,
+      "props": {
+        "label": "K1",
+        "address": "Y0",
+        "addr_aux": "",
+        "brand": "schneider"
+      },
+      "id": "k1"
+    },
+    {
+      "kind": "contactor",
+      "x": 260,
+      "y": 210,
+      "props": {
+        "label": "K2",
+        "address": "Y1",
+        "addr_aux": "",
+        "brand": "schneider"
+      },
+      "id": "k2"
+    },
+    {
+      "kind": "overload",
+      "x": 190,
+      "y": 380,
+      "props": {
+        "label": "F1",
+        "address": "X5",
+        "contact": "NC",
+        "addr_motor": "",
+        "trip_s": 0,
+        "hardwire": "on",
+        "brand": "schneider"
+      },
+      "id": "f1"
+    },
+    {
+      "kind": "motor_rev",
+      "x": 190,
+      "y": 540,
+      "props": {
+        "label": "M1",
+        "address": "Y0",
+        "addr_rev": "Y1"
+      },
+      "id": "m1"
+    },
+    {
+      "kind": "plc",
+      "x": 620,
+      "y": 120,
+      "props": {
+        "label": "PLC",
+        "model": "FX5U-32MR"
+      },
+      "id": "plc"
+    },
+    {
+      "kind": "psu",
+      "x": 620,
+      "y": 380,
+      "props": {},
+      "id": "psu"
+    },
+    {
+      "kind": "note",
+      "x": 560,
+      "y": 560,
+      "props": {
+        "label": "",
+        "text": "โจทย์: ตัวอย่างไฟกำลัง 3 เฟส (ต่อสายไว้ครบแล้ว)\nY0 → K1 = หมุนหน้า · Y1 → K2 (สลับ L1↔L3) = หมุนกลับ\nY0 + Y1 พร้อมกัน = เฟสชนเฟส → เบรกเกอร์ Q1 ทริป\n→ ladder ต้องมี interlock · OL ทริป = 95-96 เปิด คอยล์หลุด\nลองถอดสาย U V W หนึ่งเส้น = ขาดเฟส (มอเตอร์ครางไม่หมุน)\nอินพุต: X5 = OL ทริป · X12 = เบรกเกอร์ Q1 ต่ออยู่",
+        "size": 9,
+        "width": 380,
+        "color": "yellow"
+      },
+      "id": "22fd0ac5"
+    }
+  ],
+  "wires": [
+    {
+      "a": "src:L1",
+      "b": "q1:1",
+      "color": "brown"
+    },
+    {
+      "a": "src:L2",
+      "b": "q1:3",
+      "color": "black"
+    },
+    {
+      "a": "src:L3",
+      "b": "q1:5",
+      "color": "grey"
+    },
+    {
+      "a": "q1:2",
+      "b": "k1:1/L1",
+      "color": "brown"
+    },
+    {
+      "a": "q1:4",
+      "b": "k1:3/L2",
+      "color": "black"
+    },
+    {
+      "a": "q1:6",
+      "b": "k1:5/L3",
+      "color": "grey"
+    },
+    {
+      "a": "q1:2",
+      "b": "k2:1/L1",
+      "color": "brown"
+    },
+    {
+      "a": "q1:4",
+      "b": "k2:3/L2",
+      "color": "black"
+    },
+    {
+      "a": "q1:6",
+      "b": "k2:5/L3",
+      "color": "grey"
+    },
+    {
+      "a": "k1:2/T1",
+      "b": "f1:1/L1",
+      "color": "brown"
+    },
+    {
+      "a": "k1:4/T2",
+      "b": "f1:3/L2",
+      "color": "black"
+    },
+    {
+      "a": "k1:6/T3",
+      "b": "f1:5/L3",
+      "color": "grey"
+    },
+    {
+      "a": "k2:2/T1",
+      "b": "f1:5/L3",
+      "color": "brown"
+    },
+    {
+      "a": "k2:4/T2",
+      "b": "f1:3/L2",
+      "color": "black"
+    },
+    {
+      "a": "k2:6/T3",
+      "b": "f1:1/L1",
+      "color": "brown"
+    },
+    {
+      "a": "f1:2/T1",
+      "b": "m1:U",
+      "color": "brown"
+    },
+    {
+      "a": "f1:4/T2",
+      "b": "m1:V",
+      "color": "black"
+    },
+    {
+      "a": "f1:6/T3",
+      "b": "m1:W",
+      "color": "grey"
+    },
+    {
+      "a": "psu:+V",
+      "b": "f1:95",
+      "color": "red"
+    },
+    {
+      "a": "f1:96",
+      "b": "plc:COM0",
+      "color": "orange"
+    },
+    {
+      "a": "plc:Y0",
+      "b": "k1:A1",
+      "color": "orange"
+    },
+    {
+      "a": "plc:Y1",
+      "b": "k2:A1",
+      "color": "orange"
+    },
+    {
+      "a": "k1:A2",
+      "b": "psu:-V",
+      "color": "blue"
+    },
+    {
+      "a": "k2:A2",
+      "b": "psu:-V",
+      "color": "blue"
+    }
+  ]
+}

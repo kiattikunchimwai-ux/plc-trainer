@@ -17,5 +17,7 @@ input_device: X
 input_offset: 100
 
 # เช็กเวอร์ชันใหม่ (หน้า About → ปุ่มเช็ก) — ใส่ลิงก์ https ของ version.json เช่นไฟล์ใน GitHub Releases
-# ว่าง = ปิด · โปรแกรมเช็กเฉพาะตอนผู้ใช้กดปุ่มเท่านั้น
+# ว่าง = ปิด · เช็กเงียบ ๆ วันละครั้งตอนเปิดโปรแกรม (ไม่เช็กตอนสอบ) + ปุ่มในหน้า About
 update_url: "https://github.com/kiattikunchimwai-ux/plc-trainer/releases/latest/download/version.json"
+# false = ไม่เช็กเองตอนเปิดโปรแกรม (ยังกดเช็กในหน้า About ได้)
+auto_update_check: true

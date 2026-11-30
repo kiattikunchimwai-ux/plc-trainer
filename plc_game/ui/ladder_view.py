@@ -11,17 +11,17 @@ from PySide6.QtCore import QEvent, QMimeData, QPointF, QRectF, Qt, QTimer, Signa
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QPlainTextEdit, QScrollArea, QSizePolicy, QSplitter, QToolButton, QToolTip, QVBoxLayout, QWidget,
+    QListWidgetItem, QMenu, QPlainTextEdit, QScrollArea, QSizePolicy, QSplitter, QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 
 from ..i18n import tr
 from .flow_layout import FlowLayout
 from ..ladder.check import check
-from ..ladder import gxclip
+from ..ladder import gx2, gxclip
 from ..ladder.csvio import LadderError, load_csv, save_csv
 from ..ladder.editor import (BLANK, INLINE, Branch, Coil, Inline, LadderDoc, Leaf, Parallel, Rung, Series,
-                             is_blank, standalone, rebase, rung_code, rungs_from, walk)
-from ..ladder.model import CONTACT_OPS, KNOWN_FUNC, WIDE_WORDS, Ladder, digits, is_label, is_wide, kind_of, pair, resolve, word_name
+                             is_blank, standalone, rebase, rung_code, rungs_from, rungs_from_text, walk)
+from ..ladder.model import ALL_FUNC, CONTACT_OPS, KNOWN_FUNC, WIDE_WORDS, Ladder, digits, is_label, is_wide, kind_of, pair, resolve, word_name
 from ..ladder.static import static_findings
 from . import theme
 from .thai_keys import key_text, latin_only, to_latin
@@ -29,10 +29,11 @@ from .thai_keys import key_text, latin_only, to_latin
 CW, CH = 96.0, 66.0            # ขนาดช่อง
 LEFT, TOP = 64.0, 10.0         # ขอบซ้าย (เลข step) / บน
 COIL_W = 2.4                   # ความกว้างคอยล์ (ช่อง)
+END_H = 52.0                   # แถว END
 MIN_COLS = 5
 AUTOSAVE_MS = 700
 _INFIX = re.compile(r"^(\S+?)\s*(<>|>=|<=|=|>|<)\s*(\S+)$")
-_PREFIX = re.compile(r"^(?:LD|AND|OR)?(D?(?:<>|>=|<=|=|>|<))\s+(\S+)\s+(\S+)$")
+_PREFIX = re.compile(r"^(?:LD|AND|OR)?([DE]?(?:<>|>=|<=|=|>|<))\s+(\S+)\s+(\S+)$")
 
 
 # ======================= ข้อความที่พิมพ์ → คำสั่ง =======================
@@ -47,7 +48,8 @@ def parse_entry(text: str, base: int) -> tuple[str, object]:
     if m := _PREFIX.match(t):
         return ("or" if t.startswith("OR") else "leaf"), Leaf(m.group(1), (m.group(2), m.group(3)))
     if (m := _INFIX.match(t)) and " " not in m.group(1) and _value(m.group(1), base):
-        return "leaf", Leaf(m.group(2), (m.group(1), m.group(3)))
+        fl = any(re.match(r"^E-?[0-9.]+$", x) for x in (m.group(1), m.group(3)))      # มีค่าทศนิยม → เปรียบเทียบแบบ E
+        return "leaf", Leaf(("E" if fl else "") + m.group(2), (m.group(1), m.group(3)))
     p = t.split()
     op, args = p[0], tuple(p[1:])
     if op in INLINE and not args:
@@ -59,7 +61,7 @@ def parse_entry(text: str, base: int) -> tuple[str, object]:
         return ("or" if head == "OR" else "leaf"), Leaf(mod, args)
     if t.startswith("/") and len(p) == 1:
         return "leaf", Leaf("I", (t[1:],))
-    r = None if op in KNOWN_FUNC else resolve(op, base, base)      # BCD อ่านเป็น device B0CD ได้ด้วย
+    r = None if op in ALL_FUNC else resolve(op, base, base)      # BCD อ่านเป็น device B0CD ได้ด้วย
     if r:
         if len(args) == 0:
             return "device", (op,)
@@ -86,7 +88,7 @@ def _clean(t: str):
 
 
 def _value(s: str, base: int) -> bool:
-    return bool(resolve(s, base, base) or digits(s, base, base) or re.match(r"^K-?\d+$|^H[0-9A-F]+$", s))
+    return bool(resolve(s, base, base) or digits(s, base, base) or re.match(r"^K-?\d+$|^H[0-9A-F]+$|^E-?[0-9.]+$", s))
 
 
 # ======================= ผืนวาด =======================
@@ -121,6 +123,10 @@ class LadderCanvas(QWidget):
         self.labels: dict[str, str] = {}    # address → ป้ายอุปกรณ์
         self.editor: QLineEdit | None = None
         self._commit = None
+        self._drag = None                   # ("branch", uid, จุดกด) | ("edge", uid ก้อนขนาน, "L"/"R")
+        self._preview = None                # (QRectF, ข้อความ) ระหว่างลาก
+        self._poly: list = []               # เส้นที่กำลังลากในโหมดลากเส้น (F10)
+        self._poly_text = ""
         self.relayout()
 
     # ---------- ขนาด ----------
@@ -164,7 +170,10 @@ class LadderCanvas(QWidget):
             h = self._rung_h(r)
             self.rung_y.append((y, h))
             y += h
+        self.end_y = y                       # แถว END ท้ายโปรแกรมแบบ GX (คลิก = เพิ่ม rung)
+        y += END_H
         self.boxes, self.box_rung = {}, {}
+        self.span, self.edges = {}, {}       # uid → (x ซ้าย, x ขวา) ของชิ้นในอนุกรม · ก้อนขนาน → (x0, x1, y บน, y ล่าง)
         for n, r in enumerate(self.doc.rungs):
             if not r.is_raw:
                 self._branch(None, r.body, LEFT, self.rung_y[n][0] + 24, 1)
@@ -176,7 +185,7 @@ class LadderCanvas(QWidget):
             self.uid = self.last = 0
         if self.last and self.last not in self.boxes:
             self.last = self.uid
-        self.setMinimumSize(int((self.right + 24) * self.scale), int((y + 60) * self.scale))
+        self.setMinimumSize(int((self.right + 24) * self.scale), int((y + 40) * self.scale))
         self.update()
 
     def minimumSizeHint(self):
@@ -202,7 +211,43 @@ class LadderCanvas(QWidget):
             if y + h >= clip.top() and y <= clip.bottom():
                 self._rung(p, n, r, y, h, step)
             step += size
+        self._end_row(p, step)
+        if self._poly:                       # โหมดลากเส้น: เส้นตามเมาส์ + บอกว่าปล่อยแล้วจะได้อะไร
+            p.setPen(QPen(QColor(theme.ACCENT2), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            for a, b in zip(self._poly, self._poly[1:]):
+                p.drawLine(a, b)
+            if self._poly_text:
+                end = self._poly[-1]
+                self._text(p, QRectF(end.x() + 10, end.y() - 22, 220, 20), self._poly_text, 9, theme.ACCENT2, True,
+                           Qt.AlignLeft | Qt.AlignVCenter)
+        if self._preview:                    # ระหว่างลาก: เส้นประบอกว่าปล่อยแล้วจะได้อะไร
+            rect, text = self._preview
+            p.setPen(QPen(QColor(theme.ACCENT2), 2, Qt.DashLine))
+            p.setBrush(QColor(34, 211, 238, 30))
+            p.drawRoundedRect(rect, 6, 6)
+            p.setBrush(Qt.NoBrush)
+            self._text(p, rect.adjusted(4, 0, -4, 0), text, 9, theme.ACCENT2, True)
         p.end()
+
+    def _end_row(self, p, step):
+        y = self.end_y
+        p.setPen(QPen(QColor(theme.BORDER).lighter(160), 3))
+        p.drawLine(QPointF(LEFT, y), QPointF(LEFT, y + END_H - 10))
+        p.drawLine(QPointF(self.right, y), QPointF(self.right, y + END_H - 10))
+        cy = y + (END_H - 10) / 2
+        f = QFont(p.font())
+        f.setPointSizeF(8)
+        p.setFont(f)
+        p.setPen(QColor(theme.TEXT_DIM))
+        p.drawText(QRectF(8, cy - 8, LEFT - 18, 16), Qt.AlignRight, f"({step})")
+        rc = QRectF(self.right - self.coil_w * CW + 12, cy - 14, self.coil_w * CW - 24, 28)
+        p.setPen(QPen(QColor(theme.TEXT_DIM), 1.6))
+        p.drawLine(QPointF(LEFT, cy), QPointF(rc.left(), cy))
+        p.drawLine(QPointF(rc.right(), cy), QPointF(self.right, cy))
+        p.setBrush(QColor(theme.BG_INPUT))
+        p.drawRoundedRect(rc, 6, 6)
+        p.setBrush(Qt.NoBrush)
+        self._text(p, rc, "END", 9.5, theme.TEXT_DIM, True)
 
     def _rung(self, p, n, r, y, h, step):
         if self.pristine:                    # ยังไม่ได้เขียนอะไร = หน้าเปล่า เหลือแค่เคอร์เซอร์
@@ -244,8 +289,22 @@ class LadderCanvas(QWidget):
             p.setBrush(Qt.NoBrush)
             p.setPen(QColor(theme.TEXT))
             p.drawText(box.adjusted(10, 4, -6, 0), Qt.AlignLeft, "\n".join(" ".join((o, *a)) for o, a in r.raw))
+        elif is_blank(r):                    # rung ใหม่: แถวว่างแบบ GX มีแค่เคอร์เซอร์
+            for x in (r.body.cond.kids[0], r.body.outs[0]):
+                if x.uid in self._sel and x.uid in self.boxes:
+                    self._cursor(p, self.boxes[x.uid])
+                    self._text(p, QRectF(self.boxes[x.uid].right() + 12, y + 24, 420, CH),
+                               tr("พิมพ์ชื่ออุปกรณ์ เช่น X0 · F5 หน้าสัมผัส · F7 คอยล์")
+                               if isinstance(x, Leaf) else tr("พิมพ์ เช่น Y0 · T0 K30 · SET M0"),
+                               8.5, theme.TEXT_DIM, flag=Qt.AlignLeft | Qt.AlignVCenter)
         else:
             self._branch(p, r.body, LEFT, y + 24, 1)
+
+    def _cursor(self, p, box):
+        p.setPen(QPen(QColor(theme.ACCENT2), 2))
+        p.setBrush(QColor(34, 211, 238, 36))
+        p.drawRect(box.adjusted(3, 6, -3, -6))
+        p.setBrush(Qt.NoBrush)
 
     def _pen(self, power):
         if self.live and power:
@@ -271,7 +330,11 @@ class LadderCanvas(QWidget):
             else:
                 cx = self.right - self.coil_w * CW
                 power_c = self.cond.get(o.uid, out) if self.live else 0
-                self._line(p, jx, oy + mid, cx, oy + mid, out)
+                if o.args == (BLANK,) and p is not None:          # คอยล์ที่ยังไม่กรอก: เส้นประจาง ๆ แบบช่องว่างใน GX
+                    p.setPen(QPen(QColor(theme.TEXT_DIM), 1.2, Qt.DashLine))
+                    p.drawLine(QPointF(jx, oy + mid), QPointF(cx, oy + mid))
+                else:
+                    self._line(p, jx, oy + mid, cx, oy + mid, out)
                 self._coil(p, o, QRectF(cx, oy, self.coil_w * CW, CH), power_c)
                 h = CH
             last = oy
@@ -281,7 +344,12 @@ class LadderCanvas(QWidget):
     def _series(self, p, s: Series, x, y, power):
         for k in s.kids:
             w = self._w(k) * CW
+            if p is None:
+                self.span[k.uid] = (x, x + w)
             if isinstance(k, Parallel):
+                if p is None:
+                    last_y = y + sum(self._h(sub) for sub in k.kids[:-1]) * CH
+                    self.edges[k.uid] = (x + 0.15 * CW, x + w - 0.15 * CW, y + CH / 2, last_y + CH / 2)
                 iw = w - 0.3 * CW
                 x0, x1 = x + 0.15 * CW, x + w - 0.15 * CW
                 self._line(p, x, y + CH / 2, x0, y + CH / 2, power)
@@ -391,6 +459,14 @@ class LadderCanvas(QWidget):
         cy = box.top() + CH / 2
         simple = c.op == "OUT" and len(c.args) == 1
         col = QColor(theme.SUCCESS if self.live and on else theme.TEXT)
+        if c.args == (BLANK,):
+            cx = box.right() - 46
+            p.setPen(QPen(QColor(theme.TEXT_DIM), 1.4, Qt.DashLine))
+            p.drawEllipse(QPointF(cx, cy), 15, 13)
+            p.drawLine(QPointF(box.left(), cy), QPointF(cx - 15, cy))
+            p.drawLine(QPointF(cx + 15, cy), QPointF(box.right(), cy))
+            self._text(p, QRectF(cx - 46, box.top() + 1, 92, 18), "?", 9, theme.TEXT_DIM)
+            return
         if simple:
             cx = box.right() - 46
             self._line(p, box.left(), cy, cx - 15, cy, on)
@@ -466,12 +542,156 @@ class LadderCanvas(QWidget):
                 return 0, n
         return 0, None
 
+    def _edge_at(self, pos):
+        """เส้นแนวตั้งของก้อนขนานใต้เมาส์ → (uid, "L"/"R")."""
+        q = QPointF(pos) / self.scale
+        for uid, (x0, x1, ya, yb) in self.edges.items():
+            if ya - 8 <= q.y() <= yb + 8:
+                for side, x in (("R", x1), ("L", x0)):
+                    if abs(q.x() - x) <= 6:
+                        return uid, side
+        return None
+
+    def _center(self, uid) -> float:
+        a, b = self.span[uid]
+        return (a + b) / 2
+
+    def _branch_target(self, uid, pos, scene=False):
+        """ลากจากหน้าสัมผัส uid ลงไปข้างล่าง → (uid ปลายช่วง, กรอบตัวอย่าง) หรือ None."""
+        f = self.doc.find(uid)
+        box = self.boxes.get(uid)
+        if not f or box is None or not isinstance(f[2], Series):
+            return None
+        q = QPointF(pos) if scene else QPointF(pos) / self.scale
+        if q.y() < box.bottom() - 4:
+            return None
+        ids = [x.uid for x in f[1] if x.uid in self.span]
+        end = min(ids, key=lambda u: 0 if self.span[u][0] <= q.x() <= self.span[u][1] else
+                  min(abs(q.x() - self.span[u][0]), abs(q.x() - self.span[u][1])))
+        a, b = sorted((ids.index(uid), ids.index(end)))
+        x0, x1 = self.span[ids[a]][0], self.span[ids[b]][1]
+        return end, QRectF(x0 + 4, box.bottom() + 4, x1 - x0 - 8, CH - 10)
+
+    def _leaf_at(self, q):
+        for uid, b in self.boxes.items():
+            if b.contains(q) and isinstance(self.doc.find(uid)[0], Leaf):
+                return uid
+        return 0
+
+    def _join_action(self, q0, q1):
+        """ลากระหว่างหน้าสัมผัสคนละ rung: rung ที่ยังไม่มีคอยล์ (วางไว้แถวล่างแบบ GX) → ย้ายเข้าไปขนาน.
+        คืน ("join", หน้าสัมผัสหลัก, ปลายช่วง, ข้อความ, rung ที่ย้าย) / ("bad", ...) / None."""
+        a, b = self._leaf_at(q0), self._leaf_at(q1)
+        if not a or not b or self.box_rung[a] == self.box_rung[b]:
+            return None
+        for loose, anchor in ((b, a), (a, b)):
+            n = self.box_rung[loose]
+            if not self.doc.loose_rung(n):
+                continue
+            right = max(self.span[k.uid][1] for k in self.doc.rungs[n].body.cond.kids if k.uid in self.span)
+            box = self.boxes[anchor]
+            t = self._branch_target(anchor, QPointF(min(right, self.right) - 8, box.bottom() + 1), scene=True)
+            if t is None:
+                break
+            return "join", anchor, t[0], tr("+ ต่อหน้าสัมผัสนี้เข้าเป็นขนาน"), n
+        return "bad", a, 0, tr("✖ ต่อไม่ได้: rung นั้นมีคอยล์แล้ว (วางหน้าสัมผัสใน rung ว่างก่อน แล้วค่อยลากเส้นมาต่อ)"), -1
+
+    def _line_action(self, q0, q1):
+        """โหมดลากเส้น: เส้นจาก q0 ถึง q1 (พิกัดผัง) → ("par", หน้าสัมผัส, ปลายช่วง, ข้อความ) / ("coil", คอยล์, 0, ข้อความ) / None."""
+        if abs(q1.y() - q0.y()) < 10:
+            return None
+        j = self._join_action(q0, q1)
+        if j:
+            return j
+        best = None                                  # ชิ้นที่จุดเริ่มอยู่ในกรอบ หรืออยู่ใต้มันไม่เกินครึ่งช่อง
+        for uid, b in self.boxes.items():
+            if not b.left() <= q0.x() <= b.right() or b.top() > q0.y():
+                continue
+            k = -1 if b.contains(q0) else q0.y() - b.bottom()
+            if k <= CH * 0.6 and (best is None or k < best[0]):
+                best = (k, uid)
+        if best is None:
+            return None
+        uid = best[1]
+        box, x = self.boxes[uid], self.doc.find(uid)[0]
+        if max(q0.y(), q1.y()) < box.bottom() - 4:
+            return None
+        if isinstance(x, Coil):
+            return "coil", uid, 0, tr("+ คอยล์ใหม่ใต้ตัวนี้")
+        t = self._branch_target(uid, QPointF(q1.x(), max(q1.y(), box.bottom() + 1)), scene=True)
+        return ("par", uid, t[0], tr("+ ต่อขนาน")) if t else None
+
+    def mouseReleaseEvent(self, e):
+        d, self._drag = self._drag, None
+        had, self._preview = self._preview, None
+        poly, self._poly = self._poly, []
+        if had or poly:
+            self.update()
+        if d and d[0] == "line" and e.button() == Qt.LeftButton:
+            act = self._line_action(d[1], e.position() / self.scale) if poly else None
+            if act and act[0] in ("join", "bad"):
+                self._do_join(act)
+            elif act:
+                self.select(act[1])
+                if act[0] == "coil":
+                    self.view.add_coil()
+                else:
+                    self.last = act[2]
+                    self.view.add_contact("", parallel=True)
+            elif poly:
+                self.message.emit(tr("ลากเส้น: จากหน้าสัมผัสลงล่าง = ต่อขนาน · จากคอยล์ลงล่าง = คอยล์ใหม่ · "
+                                     "ลากเส้นแนวตั้งของวงจรขนาน = ขยาย/หด"))
+            return
+        if not d or not had or e.button() != Qt.LeftButton:
+            return
+        if d[0] == "edge":
+            self.view.drag_edge(d[1], d[2], e.position().x() / self.scale)
+        elif j := self._join_action(self.boxes[d[1]].center(), e.position() / self.scale):
+            self._do_join(j)
+        else:
+            t = self._branch_target(d[1], e.position())
+            if t:
+                self.select(d[1])
+                self.last = t[0]
+                self.view.add_contact("", parallel=True)
+
+    def _do_join(self, act):
+        if act[0] == "bad":
+            self.message.emit(act[3])
+        else:
+            self.view.join_rung(act[4], act[1], act[2])
+
+    def contextMenuEvent(self, e):
+        uid, n = self._at(e.pos())
+        if n is None:
+            return
+        if uid and uid not in self._sel:
+            self.select(uid, n)
+        self.view.context_menu(e.globalPos())
+
     def mousePressEvent(self, e):
         self.close_editor()
         self.setFocus()
+        self._drag = self._preview = None
+        if e.button() == Qt.LeftButton and not e.modifiers() and (hit := self._edge_at(e.position())):
+            self._drag = ("edge", *hit)
+            return
+        if e.button() == Qt.LeftButton and self.view.line_mode:
+            q = e.position() / self.scale
+            self._drag = ("line", q)
+            uid, n = self._at(e.position())
+            if uid:
+                self.select(uid, n)
+            return
         uid, n = self._at(e.position())
         if n is None:
+            if e.button() == Qt.LeftButton and self.end_y <= e.position().y() / self.scale < self.end_y + END_H:
+                self.view.append_rung()              # คลิกแถว END = rung ใหม่ (แบบ GX)
             return
+        if e.button() == Qt.RightButton and uid in self._sel:
+            return                           # คลิกขวาในช่วงที่เลือกไว้: คงช่วงไว้ให้เมนูใช้
+        if e.button() == Qt.LeftButton and not e.modifiers() and uid and isinstance(self.doc.find(uid)[0], Leaf):
+            self._drag = ("branch", uid)
         if e.modifiers() & Qt.ShiftModifier and uid and self.uid and n == self.rung:
             self.last = uid
             self.update()
@@ -483,7 +703,10 @@ class LadderCanvas(QWidget):
 
     def mouseDoubleClickEvent(self, e):
         uid, n = self._at(e.position())
-        if n is not None:
+        if n is not None and uid and e.modifiers() & Qt.ShiftModifier:   # Shift+ดับเบิลคลิก = แก้ค่า (แบบ GX)
+            self.select(uid, n)
+            self.view.modify_current()
+        elif n is not None:
             q = e.position().y() / self.scale - self.rung_y[n][0]
             if not uid and q < 24:
                 self.view.edit_comment()
@@ -491,6 +714,36 @@ class LadderCanvas(QWidget):
                 self.view.edit_current()
 
     def mouseMoveEvent(self, e):
+        if self._drag and e.buttons() & Qt.LeftButton:
+            q = e.position() / self.scale
+            if self._drag[0] == "line":
+                q0 = self._drag[1]
+                self._poly = [q0, QPointF(q0.x(), q.y()), q]        # ลงก่อนแล้วค่อยไปข้าง แบบเส้นใน GX
+                act = self._line_action(q0, q)
+                self._poly_text = act[3] if act else ""
+            elif self._drag[0] == "edge":
+                x0, x1, ya, yb = self.edges.get(self._drag[1], (0, 0, 0, 0))
+                self._preview = (QRectF(q.x() - 3, ya - CH / 2 + 4, 6, yb - ya + CH - 8), "")
+                self.setCursor(Qt.SizeHorCursor)
+            elif (j := self._join_action(self.boxes[self._drag[1]].center(), q)) is not None:
+                tgt = self.boxes.get(self._leaf_at(q))
+                text = tr("+ ต่อเข้าขนาน") if j[0] == "join" else tr("✖ rung นี้มีคอยล์แล้ว")
+                self._preview = (QRectF(tgt.left() - 4, tgt.top() - 4, max(tgt.width() + 8, 170), tgt.height() + 8),
+                                 text) if tgt else None
+            else:
+                t = self._branch_target(self._drag[1], e.position())
+                self._preview = (t[1], tr("+ ปล่อยเพื่อต่อขนาน")) if t else None
+                uid, n = self._at(e.position())
+                if not t and uid and uid != self.uid and n == self.rung:      # ลากไปทางข้าง = เลือกช่วง
+                    self.last = uid
+            self.update()
+            return
+        if self._edge_at(e.position()):
+            self.setCursor(Qt.SizeHorCursor)
+        elif self.view.line_mode:
+            self.setCursor(Qt.CrossCursor)
+        else:
+            self.unsetCursor()
         uid, n = self._at(e.position())
         r = self.doc.rungs[n].uid if n is not None else 0
         tip = self.problems.get(uid) or self.problems.get(r) or ""
@@ -588,11 +841,22 @@ class LadderCanvas(QWidget):
         ed.setGeometry(x, int(box.center().y() * k - 17), w, 34)
         latin_only(ed)
         ed.installEventFilter(self)
+        ed.textChanged.connect(lambda t, e=ed: self._syntax_tip(e, t))
         self.editor, self._commit = ed, commit
         ed.show()
         ed.setFocus()
         if len(text) > 1:
             ed.selectAll()
+
+    def _syntax_tip(self, ed, text: str):
+        """พิมพ์ชื่อคำสั่งแล้วโชว์ตัวอย่างการเขียน (ZRST, SFTL, E+, FOR …)."""
+        from ..ladder import ext
+        from ..ladder.model import base_func
+        word = to_latin(text).upper().split()[:1]
+        f = base_func(word[0])[0] if word else ""
+        ex = ext.SYNTAX.get(f)
+        if ex and len(text.split()) <= 1 + (f in ("FOR",)):
+            QToolTip.showText(ed.mapToGlobal(ed.rect().bottomLeft()), tr("ตัวอย่าง: {0}", ex), ed)
 
     def _enter(self):
         ed, fn = self.editor, self._commit
@@ -651,6 +915,10 @@ class LadderCanvas(QWidget):
 _FLIP = {"": "I", "I": "", "P": "PI", "PI": "P", "F": "FI", "FI": "F"}
 
 
+def _index_of(box, uid) -> int:
+    return next((i for i, x in enumerate(box) if x.uid == uid), -1)
+
+
 class LadderView(QWidget):
     send_requested = Signal()
     control = Signal(str)                     # run / stop / reset
@@ -663,6 +931,7 @@ class LadderView(QWidget):
         self.doc = LadderDoc(xy_base)
         self.file: Path | None = None
         self.exam = False
+        self.line_mode = False                # เครื่องมือลากเส้น (F10) แบบ GX
         self.locked = lambda: False           # กำลังตรวจด่าน → แก้ไม่ได้
         self.soft = lambda: None
         self.sent = None                      # Compiled ที่อยู่ใน PLC ในตัว
@@ -698,9 +967,15 @@ class LadderView(QWidget):
         B = bar1
         btn(B, "no", "┤ ├ F5", tr("หน้าสัมผัส NO ต่ออนุกรม (Ctrl+F5 = แทรกก่อน)"), lambda: self.add_contact(""))
         btn(B, "nc", "┤/├ F6", tr("หน้าสัมผัส NC ต่ออนุกรม (Ctrl+F6 = แทรกก่อน)"), lambda: self.add_contact("I"))
-        btn(B, "pno", "└┤ ├┘ Shift+F5", tr("ต่อขนานด้วย NO (เลือกช่วงด้วย Shift+→ ก่อนได้)"),
+        btn(B, "pno", "└┤ ├┘ Shift+F5", tr("ต่อขนานด้วย NO ใต้ตัวที่เลือก (Ctrl+↓ ก็ได้)\n"
+            "ง่ายสุด: ลากหน้าสัมผัสลงล่างแล้วลากไปทางขวาให้ครอบหลายตัว\n"
+            "ขยาย/หดช่วงขนาน: ลากเส้นแนวตั้ง หรือ Ctrl+→ / Ctrl+← (คลิกขวาดูคำสั่งทั้งหมด)"),
             lambda: self.add_contact("", parallel=True))
-        btn(B, "pnc", "└┤/├┘ Shift+F6", tr("ต่อขนานด้วย NC"), lambda: self.add_contact("I", parallel=True))
+        btn(B, "pnc", "└┤/├┘ Shift+F6", tr("ต่อขนานด้วย NC ใต้ตัวที่เลือก (Ctrl+Shift+↓)"), lambda: self.add_contact("I", parallel=True))
+        btn(B, "line", tr("✎ ลากเส้น F10"), tr("เครื่องมือลากเส้นแบบ GX (กด F10 หรือ Esc เพื่อเลิก)\n"
+            "ลากจากหน้าสัมผัสลงล่างแล้วไปทางขวา = ต่อขนาน · ลากจากคอยล์ลงล่าง = เพิ่มคอยล์\n"
+            "ลากเส้นแนวตั้งของวงจรขนาน = ขยาย/หดช่วง — เส้นอื่นโปรแกรมต่อให้เอง"), lambda: self.toggle_line_mode())
+        self.buttons["line"].setCheckable(True)
         btn(B, "coil", "( ) F7", tr("คอยล์ / output เพิ่มอีกตัว"), lambda: self.add_coil())
         btn(B, "branch", "├( ) Shift+F7", tr("output ที่มีหน้าสัมผัสของตัวเอง (แยกกิ่ง)"), lambda: self.add_coil(branch=True))
         btn(B, "func", "[ ] F8", tr("คำสั่ง เช่น MOV K10 D0, SET M0, RST C0"), lambda: self.add_coil(func=True))
@@ -711,6 +986,8 @@ class LadderView(QWidget):
         btn(B, "redo", "↷", tr("ทำซ้ำ (Ctrl+Y)"), lambda: self.redo())
         btn(B, "note", tr("คอมเมนต์"), tr("คอมเมนต์ของ rung (กด ;)"), lambda: self.edit_comment())
         btn(B, "text", tr("ข้อความ"), tr("แก้ rung นี้เป็นคำสั่งแบบข้อความ"), lambda: self.edit_text())
+        btn(B, "modify", tr("⇄ ON/OFF"), tr("แก้ค่าอุปกรณ์ที่เลือกแบบ GX Works3 (Shift+Enter หรือ Shift+ดับเบิลคลิก)\n"
+            "บิต เช่น X0/M0 = สลับ ON↔OFF, ตัวเลข เช่น D0 = พิมพ์ค่าใหม่ — ใช้ได้ตอน RUN"), lambda: self.modify_current())
         B = bar2
         btn(B, "send", tr("▶ รัน Ladder (F4)"), tr("ตรวจ ladder → เชื่อม PLC ในตัวให้เองถ้ายังไม่ได้เชื่อม → ส่งลง PLC แล้ว RUN (ล้าง M/T/C/D)"),
             lambda: self.send_requested.emit())
@@ -730,6 +1007,15 @@ class LadderView(QWidget):
             lambda: self.import_csv())
         btn(B, "export", tr("ส่งออก CSV"), tr("บันทึก CSV ไปนำเข้าใน GX Works3: Edit → Import File\nตรวจ ladder หลังนำเข้า (คำสั่งที่ PLC รุ่นนั้นไม่มีจะเป็น OUT SM4095)"),
             lambda: self.export_csv())
+        m = QMenu(self.buttons["export"])              # ลูกศรข้างปุ่ม: ส่งออกให้ GX Works2
+        m.addAction(tr("GX Works3 (FX5 / iQ-R)"), lambda: self.export_csv())
+        m.addAction(tr("GX Works2 — FX3U / FX3G"), lambda: self.export_csv(target="FX3U"))
+        m.addAction(tr("GX Works2 — Q series"), lambda: self.export_csv(target="Q"))
+        self.buttons["export"].setMenu(m)
+        self.buttons["export"].setPopupMode(QToolButton.MenuButtonPopup)
+        self.buttons["export"].setToolTip(self.buttons["export"].toolTip() + "\n" + tr(
+            "ลูกศร ▾ = ส่งออกให้ GX Works2 (FX3U หรือ Q) — แปลงคำสั่งให้ (+ → ADD, SM400 → M8000, OUTH → OUT T200…) "
+            "และบอกคำสั่งที่รุ่นนั้นไม่มี"))
 
         self.area = QScrollArea()
         self.area.setWidgetResizable(True)
@@ -829,7 +1115,8 @@ class LadderView(QWidget):
         st = s.state if s else ""
         ed = not self.locked()
         for k, on in (("run", st == "stop" and ed), ("stop", st == "run" and ed),
-                      ("reset", st in ("run", "stop", "error") and ed), ("import", ed and not self.exam),
+                      ("reset", st in ("run", "stop", "error") and ed),
+                      ("modify", st == "run" and ed), ("import", ed and not self.exam),
                       ("export", not self.exam), ("text", ed and not self.exam), ("send", ed)):
             self.buttons[k].setEnabled(on)
         for k in ("no", "nc", "pno", "pnc", "coil", "branch", "func", "ins", "del", "undo", "redo", "note"):
@@ -858,8 +1145,8 @@ class LadderView(QWidget):
         return self._uid_cache[1]
 
     # ---------- ไฟล์ ----------
-    def open_file(self, path: Path, exam: bool = False):
-        """เปลี่ยนไปใช้ ladder ของนักเรียน/ด่านนี้ (บันทึกของเดิมก่อน)."""
+    def open_file(self, path: Path, exam: bool = False, starter: str = ""):
+        """เปลี่ยนไปใช้ ladder ของนักเรียน/ด่านนี้ (บันทึกของเดิมก่อน) — ยังไม่มีไฟล์ + starter = เริ่มจาก ladder ที่ด่านให้."""
         path = Path(path)
         if path == self.file and exam == self.exam:
             return
@@ -882,6 +1169,11 @@ class LadderView(QWidget):
                 except OSError:
                     self._save_blocked = True     # อ่านไม่ได้และย้ายไม่ได้: ห้ามเขียนทับงานเดิม
                     self.message.emit(tr("⚠ อ่าน ladder ที่บันทึกไว้ไม่ได้ ({0}) — จะไม่บันทึกทับ", e))
+        elif starter:
+            try:
+                self.doc.rungs = rungs_from_text(starter)
+            except LadderError as e:
+                self.message.emit(tr("⚠ ladder ที่ด่านให้มาอ่านไม่ได้: {0}", e))
         self._saved_rev = self.doc.revision
         self.mark_sent(None)
         c = self.canvas
@@ -925,6 +1217,7 @@ class LadderView(QWidget):
         self.canvas.close_editor()
         try:
             prog = load_csv(path)
+            prog, notes = gx2.from_gx2(prog)
             new = rungs_from(rebase(prog, self.doc.app_base))
         except LadderError as e:
             self.message.emit(f"✖ {e}")
@@ -935,8 +1228,11 @@ class LadderView(QWidget):
         self.message.emit(tr("📄 นำเข้า {0} แล้ว ({1} rung)", Path(path).name, len(new)))
         if prog.dropped:
             self.message.emit(tr("⚠ Note / P/I statement {0} รายการไม่ถูกนำเข้า", prog.dropped))
+        for n in notes:
+            self.message.emit("ⓘ " + n)
 
-    def export_csv(self, path=None):
+    def export_csv(self, path=None, target: str = ""):
+        """target ว่าง = GX Works3 · "FX3U" / "Q" = GX Works2 (แปลงคำสั่ง + เตือนคำสั่งที่ไม่มี)."""
         if self.exam:
             return
         c = self.doc.compile()
@@ -949,12 +1245,19 @@ class LadderView(QWidget):
                                                   "CSV (*.csv)")
             if not path:
                 return
+        prog, notes = (gx2.to_gx2(c.program, target, self.doc.app_base) if target else (c.program, []))
         try:
-            save_csv(path, c.program)
+            save_csv(path, prog, gx2=bool(target))
         except (LadderError, OSError) as e:
             self.message.emit(f"✖ {e}")
             return
-        self.message.emit(tr("💾 ส่งออก {0} แล้ว — ใน GX Works3 เลือก Edit → Import File ({1})", Path(path).name, c.program.module))
+        if target:
+            self.message.emit(tr("💾 ส่งออก {0} แล้ว — ใน GX Works2 ใช้คำสั่ง Read from CSV File ({1})", Path(path).name, prog.module))
+            for n in notes:
+                self.message.emit("⚠ " + n)
+        else:
+            self.message.emit(tr("💾 ส่งออก {0} แล้ว — ใน GX Works3 เลือก Edit → Import File ({1})", Path(path).name, c.program.module))
+        return notes
 
     # ---------- ปัญหา / address ----------
     def show_problems(self, compiled, problems, notes=()):
@@ -1293,6 +1596,141 @@ class LadderView(QWidget):
             self.doc.set_leaf(f[0].uid, _FLIP[f[0].mod], f[0].args)
             self.after_edit()
 
+    # ---------- ขยาย/หดช่วงขนาน (แทนการลากเส้นใน GX) ----------
+    def _edge_ok(self, side: str, grow: bool) -> bool:
+        return self._edge_step(side, grow, dry=True)
+
+    def _edge_step(self, side: str, grow: bool, dry=False) -> bool:
+        """เลื่อนขอบก้อนขนานที่ครอบชิ้นที่เลือก (ชั้นในก่อน ทำไม่ได้ค่อยชั้นนอก)."""
+        uid = self.canvas.uid
+        if not uid:
+            return False
+        for par in self.doc.parallels_around(uid):
+            if dry:
+                if self._can_move(par, side, grow):
+                    return True
+            elif self.doc.move_edge(par, side, grow):
+                return True
+        return False
+
+    def _can_move(self, par, side, grow) -> bool:
+        f = self.doc.find(par)
+        if not f or not isinstance(f[2], Series):
+            return False
+        box, top = f[1], f[0].kids[0].kids
+        i = _index_of(box, par)
+        if grow:
+            j = i + 1 if side == "R" else i - 1
+            return 0 <= j < len(box) and not (side == "L" and isinstance(box[j], Inline))
+        return len(top) >= 2 and not (side == "L" and isinstance(top[1], Inline))
+
+    def move_edge(self, side: str, grow: bool):
+        if not self.editable():
+            return
+        if not self.doc.parallels_around(self.canvas.uid):
+            self.message.emit(tr("เลือกหน้าสัมผัสที่อยู่ในวงจรขนานก่อน (ต่อขนานด้วย Ctrl+↓ หรือลากหน้าสัมผัสลงล่าง)"))
+            return
+        keep = self.canvas.uid
+        if self._edge_step(side, grow):
+            self.after_edit()
+            self.canvas.select(keep)
+        else:
+            self.message.emit(tr("✖ เลื่อนขอบวงจรขนานไปทางนั้นไม่ได้แล้ว"))
+
+    def drag_edge(self, par: int, side: str, mx: float):
+        """ปล่อยเส้นแนวตั้งของก้อนขนานที่ตำแหน่ง x = mx → ดึง/ดันชิ้นอนุกรมเข้า-ออกจนขอบอยู่ตรงนั้น."""
+        if not self.editable():
+            return
+        c, done = self.canvas, 0
+        for _ in range(60):
+            f = self.doc.find(par)
+            if not f or not isinstance(f[2], Series) or par not in c.edges:
+                break
+            box, top = f[1], f[0].kids[0].kids
+            i, (x0, x1, _, _) = _index_of(box, par), c.edges[par]
+            if side == "R":
+                nxt = box[i + 1] if i + 1 < len(box) else None
+                grow = nxt is not None and c._center(nxt.uid) < mx
+                shrink = not grow and len(top) > 1 and c._center(top[-1].uid) > mx
+            else:
+                prv = box[i - 1] if i > 0 else None
+                grow = prv is not None and c._center(prv.uid) > mx
+                shrink = not grow and len(top) > 1 and c._center(top[0].uid) < mx
+            if not (grow or shrink) or not self.doc.move_edge(par, side, grow):
+                break
+            if done:
+                self.doc.merge_undo()                # ลากครั้งเดียว = undo ครั้งเดียว
+            done += 1
+            c.relayout()
+        if done:
+            self.after_edit()
+            c.select(c.uid if self.doc.find(c.uid) else 0)
+        else:
+            self.message.emit(tr("ลากเส้นแนวตั้งของวงจรขนานไปทางซ้าย/ขวาเพื่อครอบหน้าสัมผัสเพิ่มหรือลดลง"))
+
+    def context_menu(self, at):
+        self.build_menu().exec(at)
+
+    def build_menu(self):
+        from PySide6.QtWidgets import QMenu
+        f, ed = self._cur(), self.editable(quiet=True)
+        contact = bool(f) and isinstance(f[0], (Leaf, Coil))
+        m = QMenu(self)
+
+        def act(text, fn, ok=True):
+            a = m.addAction(text)
+            a.setEnabled(bool(ok and ed))
+            a.triggered.connect(lambda *_: fn())
+        act(tr("ต่อขนาน NO ใต้ตัวนี้\tCtrl+↓"), lambda: self.add_contact("", parallel=True), contact)
+        act(tr("ต่อขนาน NC ใต้ตัวนี้\tCtrl+Shift+↓"), lambda: self.add_contact("I", parallel=True), contact)
+        m.addSeparator()
+        act(tr("ขยายขนานไปทางขวา\tCtrl+→"), lambda: self.move_edge("R", True), self._edge_ok("R", True))
+        act(tr("ขยายขนานไปทางซ้าย\tCtrl+←"), lambda: self.move_edge("L", True), self._edge_ok("L", True))
+        act(tr("หดขนานจากทางขวา\tCtrl+Shift+←"), lambda: self.move_edge("R", False), self._edge_ok("R", False))
+        act(tr("หดขนานจากทางซ้าย\tCtrl+Shift+→"), lambda: self.move_edge("L", False), self._edge_ok("L", False))
+        m.addSeparator()
+        act(tr("ต่ออนุกรม NO\tF5"), lambda: self.add_contact(""), contact)
+        act(tr("คอยล์\tF7"), lambda: self.add_coil(), True)
+        act(tr("⇄ ON/OFF\tShift+Enter"), self.modify_current, contact and self.canvas.live)
+        act(tr("ลบ\tDelete"), self.delete, bool(f))
+        return m
+
+    def modify_current(self):
+        """Modify Value แบบ GX: บิต = สลับ ON/OFF, word (D, ค่า T/C) = พิมพ์ค่าใหม่ — เขียนลง PLC ในตัวครั้งเดียว."""
+        c, s = self.canvas, self.soft()
+        if not self.editable():
+            return
+        if not (c.live and s is not None):
+            self.message.emit(tr("แก้ค่าได้ตอน ladder กำลัง RUN — กด ▶ รัน Ladder (F4) ก่อน"))
+            return
+        f = self._cur()
+        x = f[0] if f else None
+        base = self.doc.app_base
+        r = next((r for r in (resolve(a, base, base) for a in getattr(x, "args", ())) if r), None)             if isinstance(x, (Leaf, Coil)) else None
+        if r is None:
+            self.message.emit(tr("เลือกหน้าสัมผัสหรือคอยล์ที่มีอุปกรณ์ก่อน เช่น X0, M0, D0"))
+            return
+        kind = r[0]
+        as_bit = kind not in ("D", "W", "SD", "R", "Z") and not (
+            kind in ("T", "C", "ST") and (isinstance(x, Leaf) and x.mod not in _FLIP
+                                          or isinstance(x, Coil) and x.op not in ("OUT", "SET", "RST")))
+        if as_bit:
+            name = r[1]
+            new = 0 if c.values.get(name) else 1
+            text = "ON" if new else "OFF"
+        else:
+            name = word_name(r)
+            cur = int(c.values.get(name) or 0)
+            new, ok = QInputDialog.getInt(self, tr("แก้ค่า"), tr("ค่าใหม่ของ {0}", name), cur, -32768, 32767)
+            if not ok:
+                return
+            text = str(new)
+        if s.modify(name, new):
+            self.message.emit(tr("⇄ {0} = {1}", name, text))
+            self.refresh_monitor()
+        else:
+            self.message.emit(tr("แก้ค่าได้ตอน ladder กำลัง RUN — กด ▶ รัน Ladder (F4) ก่อน"))
+
     def delete(self, rung=False):
         if not self.editable():
             return
@@ -1317,6 +1755,40 @@ class LadderView(QWidget):
         near = [(abs(b.center().x() - pos.x()) + abs(b.center().y() - pos.y()), u) for u, b in c.boxes.items()
                 if c.box_rung[u] == n]
         c.select(min(near)[1] if near else 0, n)
+
+    def toggle_line_mode(self, on: bool | None = None):
+        on = (not self.line_mode) if on is None else on
+        if on and not self.editable():
+            on = False
+        self.line_mode = on
+        self.buttons["line"].setChecked(on)
+        self.canvas.setCursor(Qt.CrossCursor) if on else self.canvas.unsetCursor()
+        if on:
+            self.message.emit(tr("✎ โหมดลากเส้น: ลากจากหน้าสัมผัสลงล่างแล้วไปทางขวา = ต่อขนาน · จากคอยล์ลงล่าง = คอยล์ใหม่ (F10/Esc = เลิก)"))
+
+    def join_rung(self, n: int, uid: int, last: int):
+        """ลากเส้นไปหาหน้าสัมผัสที่วางไว้ใน rung ข้างล่าง (ยังไม่มีคอยล์) → ย้ายมาเป็นกิ่งขนาน."""
+        if not self.editable():
+            return
+        self.canvas.close_editor()
+        got = self.doc.join_rung(n, uid, last)
+        if got is None:
+            self.message.emit(tr("✖ ขนานตรงนี้ไม่ได้ (มี INV/MEP/MEF หรือเลือกคนละแนว)"))
+            return
+        self.after_edit()
+        self.canvas.select(got)
+        self.message.emit(tr("✔ ต่อหน้าสัมผัสเข้าเป็นวงจรขนานแล้ว (Ctrl+Z = ย้อนกลับ)"))
+
+    def append_rung(self):
+        """คลิกแถว END: ไปที่ rung ว่างท้ายสุด (ไม่มีก็เพิ่มให้) แบบเขียนต่อท้ายใน GX."""
+        if not self.editable():
+            return
+        self.canvas.close_editor()
+        n = len(self.doc.rungs) - 1
+        if not is_blank(self.doc.rungs[n]) or self.doc.rungs[n].comment:
+            n = self.doc.insert_rung(n + 1)
+            self.after_edit()
+        self.canvas.select(self.canvas.first_uid(n), n)
 
     def insert_rung(self, above=False):
         if not self.editable():
@@ -1438,8 +1910,10 @@ class LadderView(QWidget):
     def wants_key(self, e) -> bool:
         k, m = e.key(), e.modifiers()
         if m & Qt.ControlModifier:
-            return self._letter(e) in tuple("ZYCXVA") or k in (Qt.Key_Delete, Qt.Key_F5, Qt.Key_F6)
-        return k in (Qt.Key_F4, Qt.Key_F5, Qt.Key_F6, Qt.Key_F7, Qt.Key_F8, Qt.Key_Delete, Qt.Key_Insert, Qt.Key_Space)
+            return self._letter(e) in tuple("ZYCXVA") or k in (Qt.Key_Delete, Qt.Key_F5, Qt.Key_F6, Qt.Key_Down,
+                                                                Qt.Key_Left, Qt.Key_Right)
+        return k in (Qt.Key_F4, Qt.Key_F5, Qt.Key_F6, Qt.Key_F7, Qt.Key_F8, Qt.Key_F10, Qt.Key_Delete, Qt.Key_Insert,
+                     Qt.Key_Space) or (k == Qt.Key_Escape and self.line_mode)
 
     @staticmethod
     def _letter(e) -> str:
@@ -1458,6 +1932,19 @@ class LadderView(QWidget):
             else:
                 self.canvas.go(*arrows[k], extend=shift)
             return True
+        if k == Qt.Key_F10 and not ctrl:
+            self.toggle_line_mode()
+            return True
+        if k == Qt.Key_Escape and self.line_mode:
+            self.toggle_line_mode(False)
+            return True
+        if ctrl and k in (Qt.Key_Down, Qt.Key_Left, Qt.Key_Right):     # แบบลากเส้นใน GX: ต่อขนาน / เลื่อนขอบขนาน
+            if k == Qt.Key_Down:
+                self.add_contact("I" if shift else "", parallel=True)
+            else:
+                right = k == Qt.Key_Right
+                self.move_edge(("L" if right else "R") if shift else ("R" if right else "L"), not shift)
+            return True
         if ctrl:
             fn = {Qt.Key_Delete: lambda: self.delete(rung=True), Qt.Key_F5: lambda: self.add_contact("", before=True),
                   Qt.Key_F6: lambda: self.add_contact("I", before=True),
@@ -1468,6 +1955,9 @@ class LadderView(QWidget):
             if fn:
                 fn()
             return bool(fn)
+        if shift and k in (Qt.Key_Return, Qt.Key_Enter):
+            self.modify_current()
+            return True
         fn = {Qt.Key_F4: self.send_requested.emit, Qt.Key_F5: lambda: self.add_contact("", parallel=shift),
               Qt.Key_F6: lambda: self.add_contact("I", parallel=shift), Qt.Key_F7: lambda: self.add_coil(branch=shift),
               Qt.Key_F8: lambda: self.add_coil(func=True), Qt.Key_Return: self.edit_current, Qt.Key_Enter: self.edit_current,

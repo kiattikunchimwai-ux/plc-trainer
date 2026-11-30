@@ -59,7 +59,7 @@ class SupportDialog(QDialog):
         v = QVBoxLayout(self)
         v.setSpacing(10)
 
-        head = QLabel(tr("<b style='font-size:15pt'>PLC Trainer ใช้ฟรี ไม่มีโฆษณา</b><br><span style='color:{0}'>ถ้าโปรแกรมช่วยให้เรียน/สอน PLC ได้ง่ายขึ้น ร่วมสนับสนุนเพื่อให้มีด่านใหม่ อุปกรณ์ใหม่ และอัปเดตต่อไปได้</span>", theme.TEXT_DIM))
+        head = QLabel(tr("<b style='font-size:15pt'>Logiq ใช้ฟรี ไม่มีโฆษณา</b><br><span style='color:{0}'>ถ้าโปรแกรมช่วยให้เรียน/สอน PLC ได้ง่ายขึ้น ร่วมสนับสนุนเพื่อให้มีด่านใหม่ อุปกรณ์ใหม่ และอัปเดตต่อไปได้</span>", theme.TEXT_DIM))
         head.setWordWrap(True)
         v.addWidget(head)
 

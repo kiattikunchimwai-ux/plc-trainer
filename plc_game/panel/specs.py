@@ -6,6 +6,7 @@ group:  "spec" = สเปกอุปกรณ์จริง (ดาต้า�
 from __future__ import annotations
 
 from ..i18n import tr
+from . import brands as _brands
 
 from dataclasses import dataclass
 from typing import Any
@@ -70,8 +71,10 @@ def _cyl(stroke_s, bore, stroke, max_s=10):
     return (
         VALVE,
         ACTUATION,
-        L("link_air", tr("รับลมจากปั๊มลม"), ("compressor",),
+        L("link_air", tr("รับลมจากปั๊มลม"), ("compressor", "frl"),
           help=tr("ผูกแล้วใช้ความดันจริงจากถังลม และกินลมทุกครั้งที่ชัก (ไม่ผูก = ใช้ค่าความดันที่ตั้ง)")),
+        L("link_valve", tr("ต่อท่อจากวาล์วแยก"), ("pvalve",),
+          help=tr("ผูกแล้วกระบอกเคลื่อนตามวาล์วนั้น (ไม่สนใจโซลินอยด์และชนิดวาล์วในตัว — ตั้ง address เป็น M ว่างได้)")),
         C("timing", tr("เวลาเคลื่อนที่"), (("fixed", tr("ตั้งเวลาเอง")), ("spec", tr("คำนวณจากสเปก (ขนาด/ลม/โหลด)"))),
           default="fixed", help=tr("คำนวณจากสเปก: แรง = ความดัน × พื้นที่ลูกสูบ, โหลดมาก/ลมน้อย = ช้าลง")),
         N("stroke_s", tr("เวลาเคลื่อนสุดระยะ"), 0.1, max_s, 0.1, 1, " s", default=stroke_s),
@@ -145,6 +148,88 @@ SPECS: dict[str, tuple[SpecField, ...]] = {
           group="spec", help=tr("Manual ปลอดภัยกว่า: มอเตอร์ไม่เดินเองหลังเย็นลง")),
         N("trip_s", tr("ทริปเองเมื่อมอเตอร์ทำงานเกิน"), 0, 600, 1, unit=" s", default=0, special=tr("ปิด"),
           help=tr("(โหมดง่าย ใช้เมื่อไม่ได้ตั้ง Ir) นับเวลามอเตอร์ทำงานต่อเนื่อง")),
+        C("hardwire", tr("ต่อ 95-96 อนุกรมคอยล์คอนแทคเตอร์"), (("on", tr("ต่อ — ทริปแล้วมอเตอร์หยุดทันที (งานจริง)")),
+                                                          ("off", tr("ไม่ต่อ — PLC ต้องหยุดมอเตอร์เอง"))),
+          group="spec", help=tr("งานจริงต่อหน้าสัมผัส OL ตัดคอยล์คอนแทคเตอร์ตรง ๆ ด้วย ไม่พึ่ง PLC อย่างเดียว\n"
+                               "ต้องเลือก 'มอเตอร์ที่เฝ้า' ด้วย")),
+    ),
+    "breaker": (
+        C("brk_type", tr("ชนิด"), (("mpcb", tr("MPCB เบรกเกอร์มอเตอร์ (ปรับกระแสได้)")),
+                                 ("mccb", tr("MCCB / MCB เบรกเกอร์ทั่วไป")),
+                                 ("fuse", tr("ฟิวส์ (ขาดแล้วต้องเปลี่ยน)"))), group="spec",
+          help=tr("MPCB = มีทั้งทริปความร้อน (OL) และแม่เหล็ก (ลัดวงจร 13×In) ในตัว · "
+               "MCCB/MCB ทริปแม่เหล็กตาม curve · ฟิวส์ตัดเร็วมากแต่ใช้ได้ครั้งเดียว")),
+        N("rating_a", tr("กระแสพิกัด (In)"), 0, 250, 0.1, 1, " A", default=0.0, group="spec",
+          special=tr("ตาม FLA มอเตอร์"),
+          help=tr("ตั้งให้มากกว่า FLA มอเตอร์เล็กน้อย · 0 = ใช้ FLA ของมอเตอร์ที่ป้องกัน")),
+        C("curve", tr("Curve ทริปแม่เหล็ก (MCB)"), (("C", tr("C — 5–10×In (ทั่วไป)")), ("B", tr("B — 3–5×In (สายยาว/ไฟแสงสว่าง)")),
+                                                ("D", tr("D — 10–20×In (มอเตอร์กระแสกระชากสูง)"))), group="spec",
+          help=tr("ใช้เฉพาะชนิด MCCB/MCB · curve ต่ำไปจะทริปตอนมอเตอร์สตาร์ท")),
+    ),
+    "lit_button": (
+        C("blink", tr("ไฟในปุ่ม"), (("steady", tr("ติดค้างตาม Y")), ("blink", tr("กะพริบเมื่อ Y ON"))), group="spec"),
+        BOUNCE,
+    ),
+    "plc": (
+        C("model", tr("รุ่น PLC"), (("FX5U-32MR", "Mitsubishi FX5U-32MR"), ("FX3U-32MR", "Mitsubishi FX3U-32MR"),
+                                   ("Q", tr("Mitsubishi ชุด Q (Q03UDE + QX40 + QY10)")),
+                                   ("S7-1200", "Siemens S7-1200 CPU 1214C DC/DC/RLY"),
+                                   ("CP1E", "Omron CP1E-N30DR-A"),
+                                   ("M221", "Schneider Modicon M221 TM221CE16R")), group="spec",
+          help=tr("ขั้วต่อเปลี่ยนตามรุ่นจริง · ขาอินพุตตัวที่ 1, 2, 3 … ของทุกรุ่นคือ X0, X1, X2 … ใน ladder (เอาต์พุตเช่นกัน)")),
+    ),
+    "supply_dc": (
+        C("volts", tr("แรงดันออก"), (("5", "5 V"), ("12", "12 V"), ("24", "24 V")), group="spec",
+          help=tr("ระบบ PLC ทั่วไปใช้ 24 V")),
+    ),
+    "psu": (
+        N("rated_a", tr("กระแสพิกัด"), 0.5, 40, 0.5, 1, " A", default=2.5, group="spec",
+          help=tr("รวมกระแสของเซนเซอร์ อินพุต PLC คอยล์รีเลย์ เผื่อ 20–30%")),
+        N("load_a", tr("โหลดที่ต่ออยู่"), 0, 60, 0.1, 1, " A", default=1.2,
+          help=tr("เกินพิกัด → แรงดันตกจน DC OK หลุด (จำลองไฟเลี้ยงไม่พอ)")),
+    ),
+    "pvalve": (
+        C("ways", tr("ชนิดวาล์ว"), (("5_2", tr("5/2 (กระบอกสองทาง)")), ("3_2", tr("3/2 ปกติปิด (กระบอกทางเดียว / สัญญาณลม)")),
+                                  ("5_3c", tr("5/3 กลางปิด")), ("5_3e", tr("5/3 กลางระบาย")), ("5_3p", tr("5/3 กลางจ่ายลม"))),
+          group="spec", help=tr("3/2 ใช้กับกระบอกทางเดียว หรือเป็นวาล์วส่งสัญญาณลม (ลมสั่งวาล์วอื่น)")),
+        C("act_a", tr("วิธีสั่ง (ฝั่ง 14)"), (("sol", tr("โซลินอยด์ (Y จาก PLC)")), ("push", tr("ปุ่มกด (กดค้าง)")),
+                                            ("lever", tr("คันโยก (ค้างตำแหน่ง)")), ("pedal", tr("เหยียบ (กดค้าง)")),
+                                            ("roller", tr("ลูกกลิ้ง (กระบอกชนที่ปลาย)")), ("pilot", tr("ลมสั่ง (pilot)"))),
+          group="spec", help=tr("แบบมือ: คลิกที่วาล์วบนผัง (ปุ่มกด/เหยียบ = กดค้างเมาส์) · ลูกกลิ้ง: เลือกกระบอกที่ชน · "
+                                "ลมสั่ง: เลือกวาล์วต้นทาง")),
+        C("ret", tr("วิธีคืน (ฝั่ง 12)"), (("spring", tr("สปริงคืน")), ("detent", tr("ค้างตำแหน่ง")),
+                                         ("sol", tr("โซลินอยด์ฝั่ง 12")), ("pilot", tr("ลมสั่งฝั่ง 12"))), group="spec",
+          help=tr("5/3 คืนกลางด้วยสปริงสองข้างเสมอ · ค้างตำแหน่ง/โซลินอยด์คู่: ต้องสั่งอีกฝั่งจึงกลับ")),
+        L("link_air", tr("รับลมจาก"), ("compressor", "frl"),
+          help=tr("ปั๊มลมหรือชุด FRL (ไม่ผูก = มีลม 6 bar)")),
+        L("link_roller", tr("ลูกกลิ้งถูกกระบอกไหนชน"), ("cylinder", "pusher")),
+        C("roller_end", tr("ชนที่ปลายไหน"), (("ext", tr("ยื่นสุด")), ("ret", tr("หดสุด")))),
+        L("link_pilot_a", tr("ลมสั่งฝั่ง 14 จาก"), ("pvalve", "logic_valve", "delay_valve")),
+        L("link_pilot_b", tr("ลมสั่งฝั่ง 12 จาก"), ("pvalve", "logic_valve", "delay_valve")),
+    ),
+    "logic_valve": (
+        C("mode", tr("ชนิด"), (("and", tr("AND — two-pressure (ต้องมีลมทั้งสองทาง)")),
+                             ("or", tr("OR — shuttle (ทางใดทางหนึ่ง)"))), group="spec"),
+        L("link_in1", tr("ลมเข้าทาง 1 จาก"), ("pvalve", "logic_valve", "delay_valve")),
+        L("link_in2", tr("ลมเข้าทาง 2 จาก"), ("pvalve", "logic_valve", "delay_valve")),
+    ),
+    "delay_valve": (
+        N("delay_s", tr("เวลาหน่วง"), 0.1, 60, 0.1, 1, " s", default=2.0, group="spec"),
+        C("normally", tr("ชนิด"), (("no", tr("ปกติปิด — หน่วงแล้วจ่ายลม")), ("nc", tr("ปกติจ่าย — หน่วงแล้วตัดลม"))),
+          group="spec"),
+        L("link_in", tr("ลมสั่งจาก"), ("pvalve", "logic_valve", "delay_valve")),
+    ),
+    "frl": (
+        N("set_bar", tr("แรงดันที่ปรับ"), 0.5, 10, 0.1, 1, " bar", default=6.0, group="spec",
+          help=tr("กระบอกสูบที่รับลมผ่าน FRL จะได้ไม่เกินค่านี้ · ลดแรงดัน = แรงดันน้อยลง เคลื่อนช้าลง")),
+        L("link_air", tr("รับลมจากปั๊มลม"), ("compressor",)),
+    ),
+    "flow_valve": (
+        N("open_pct", tr("เปิดวาล์ว"), 0, 100, 5, unit=" %", default=50, group="spec",
+          help=tr("100% = เร็วปกติ · ยิ่งปิดยิ่งช้า · 0% = ไม่ขยับ")),
+        C("dir", tr("คุมทิศ"), (("both", tr("ทั้งยื่นและหด")), ("ext", tr("เฉพาะตอนยื่น")), ("ret", tr("เฉพาะตอนหด"))),
+          group="spec", help=tr("วาล์วปรับความเร็วทางเดียว (มีเช็ควาล์ว) คุมได้ทีละทิศ")),
+        L("link_cyl", tr("กระบอกสูบที่คุม"), ("cylinder", "pusher")),
     ),
     "lamp": (
         C("lamp_type", tr("ชนิดหลอด"), (("led", tr("LED (ติด/ดับทันที)")), ("incand", tr("หลอดไส้ (ค่อยๆ สว่าง/หรี่)"))),
@@ -173,6 +258,8 @@ SPECS: dict[str, tuple[SpecField, ...]] = {
         N("wheel_mm", tr("เส้นผ่านศูนย์กลางล้อวัด"), 10, 500, 5, unit=" mm", default=50, group="spec"),
         L("link_conv", tr("ล้อวัดแตะสายพาน"), ("conveyor",),
           help=tr("ผูกกับสายพาน → ความถี่พัลส์ = ความเร็วสายพาน ÷ เส้นรอบวงล้อ × PPR")),
+        L("link_motor", tr("ติดที่เพลามอเตอร์"), ("motor", "motor_rev", "motor_yd", "vfd", "dc_motor", "stepper"),
+          help=tr("ผูกกับมอเตอร์ → ความถี่พัลส์ = รอบ/นาที ÷ 60 × PPR · หมุนกลับ = ตัวนับเร็วนับลง (ต้องตั้ง PPR)")),
     ),
     "conveyor": (
         N("length", tr("ความยาว"), 160, 1600, 20, unit=" px", group="general"),
@@ -246,6 +333,16 @@ SPECS: dict[str, tuple[SpecField, ...]] = {
         N("set_bar", tr("ค่าตั้ง (ON ที่)"), 0.5, 12, 0.5, 1, " bar", group="spec"),
         N("diff_bar", tr("ค่า Diff (OFF ที่ ค่าตั้ง − Diff)"), 0.1, 5, 0.1, 1, " bar", group="spec",
           help=tr("Hysteresis: ป้องกันสัญญาณสั่นเปิด-ปิดถี่ ๆ เมื่อความดันแกว่งรอบค่าตั้ง")),
+    ),
+    "tacho": (
+        L("link_motor", tr("วัดรอบของ"), ("motor", "motor_rev", "motor_yd", "vfd", "dc_motor", "stepper")),
+        N("low_rpm", tr("เตือนรอบต่ำกว่า"), 0, 6000, 50, unit=" rpm", default=300, special=tr("ไม่ใช้"),
+          help=tr("มอเตอร์ได้ไฟแต่รอบต่ำกว่านี้ = สายพานลื่น/ติดขัด/คัปปลิ้งหลุด")),
+        N("high_rpm", tr("เตือนรอบเกิน"), 0, 6000, 50, unit=" rpm", default=0, special=tr("ไม่ใช้")),
+        N("start_delay_s", tr("หน่วงเวลาตอนสตาร์ท"), 0, 20, 0.5, 1, unit=" s", default=2,
+          help=tr("ช่วงเร่งรอบหลังสั่งเดิน ยังไม่เตือนรอบต่ำ (เหมือน start-up bypass ของรีเลย์เฝ้ารอบจริง)")),
+        N("filter_ms", tr("เวลาเฉลี่ยค่า"), 0, 2000, 50, unit=" ms", default=200, special=tr("ทันที"),
+          help=tr("มิเตอร์จริงนับพัลส์เป็นช่วงเวลา ค่าจึงตามช้ากว่ารอบจริงเล็กน้อย")),
     ),
     "level_tx": (
         L("link_tank", tr("ติดตั้งบนถัง"), ("tank",)),
@@ -392,6 +489,34 @@ SPECS: dict[str, tuple[SpecField, ...]] = {
     "note": (T("text", tr("ข้อความ"), multiline=True),
              N("size", tr("ขนาดตัวอักษร"), 6, 40, 1, unit=" pt", group="general"),
              N("width", tr("ความกว้าง"), 60, 1200, 20, unit=" px", group="general")),
+    "iot_sensor": (
+        N("base_c", tr("อุณหภูมิเฉลี่ย"), -20, 80, 0.5, 1, " °C", default=28.0),
+        N("swing_c", tr("แกว่งขึ้นลง ±"), 0, 30, 0.5, 1, " °C", default=4.0),
+        N("period_s", tr("รอบการแกว่ง"), 5, 3600, 5, unit=" s", default=60),
+        N("hum_pct", tr("ความชื้นเฉลี่ย"), 5, 100, 1, unit=" %", default=65),
+        N("interval_s", tr("ส่งค่าทุก"), 0.2, 60, 0.2, 1, " s", default=2.0, group="spec",
+          help=tr("เซนเซอร์ไร้สายส่งเป็นรอบเพื่อประหยัดแบตเตอรี่ — ค่าใน D เปลี่ยนเป็นขั้น ๆ")),
+    ),
+    "iot_node": (
+        N("latency_ms", tr("เวลาหน่วง Wi-Fi"), 0, 5000, 10, unit=" ms", default=200, group="spec",
+          help=tr("สั่ง Y แล้วรีเลย์ทำงานช้ากว่าเล็กน้อย — ใช้สัญญาณตอบกลับแทนการเดาเวลา")),
+    ),
     "zone": (N("w", tr("กว้าง"), 40, 3000, 20, unit=" px", group="general"),
              N("h", tr("สูง"), 40, 3000, 20, unit=" px", group="general")),
 }
+
+
+def _brand_help(kind: str) -> str:
+    if kind in ("pushbutton", "lit_button", "selector", "selector3", "estop", "lamp", "buzzer"):
+        return tr("หน้าตาตามรุ่นจริง Ø22 mm — การทำงานเหมือนกันทุกยี่ห้อ")
+    if kind == "sensor":
+        return tr("สายเซนเซอร์ 3 สายมาตรฐาน: น้ำตาล BN = +24V · ฟ้า BU = 0V · ดำ BK = สัญญาณ")
+    if kind == "contactor":
+        return tr("ขั้วตามมาตรฐาน IEC: เมน 1/L1–6/T3 · คอยล์ A1-A2 · ช่วย NO 13-14")
+    return tr("หน้าตาและชื่อรุ่นตามของจริง — การทำงานเหมือนกันทุกยี่ห้อ")
+
+
+for _kind in _brands.MODELS:     # ทุกชนิดที่มีรุ่นจริง → ช่อง "ยี่ห้อ / รุ่น" (ทั่วไป = หน้าตาเดิม)
+    SPECS[_kind] = SPECS.get(_kind, ()) + (
+        C("brand", tr("ยี่ห้อ / รุ่น"), (("generic", tr("ทั่วไป")),) + _brands.choices(_kind), group="spec",
+          help=_brand_help(_kind)),)

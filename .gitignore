@@ -29,6 +29,8 @@ tests/test_levels.py
 tests/test_ladder_*.py
 tests/test_soft_plc.py
 tests/test_ai.py
+tests/test_ai_coach.py
+tests/test_level16_wiring.py
 tests/data/gx_csv/
 gx_projects/
 tools/e2e_ladder*.py

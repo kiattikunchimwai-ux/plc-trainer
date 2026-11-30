@@ -2,7 +2,8 @@
 
 รันจากซอร์ส  → ทุกอย่างอยู่ในโฟลเดอร์โปรเจกต์ (panels/, levels/) เหมือนเดิม
 รันจาก .exe  → ไฟล์ที่มากับโปรแกรม (assets/, i18n/, levels/ ต้นฉบับ) อยู่ในโฟลเดอร์โปรแกรม (อ่านอย่างเดียว)
-               ไฟล์ของผู้ใช้อยู่ที่ %APPDATA%\\PLCTrainer\\ (panels/ + levels/ โครงเดียวกับซอร์ส)
+               ไฟล์ของผู้ใช้อยู่ที่ %APPDATA%\\Logiq\\ (panels/ + levels/ โครงเดียวกับซอร์ส)
+               รุ่นเก่า (ชื่อ PLC Trainer) ใช้ %APPDATA%\\PLCTrainer — เปิดครั้งแรกจะคัดลอกมาให้ (ของเดิมไม่ลบ)
                ครั้งแรกที่เปิดจะคัดลอกผังตัวอย่าง/ด่านไปให้ · เปลี่ยนเวอร์ชันแล้วอัปเดตเฉพาะไฟล์ที่ผู้ใช้ไม่เคยแก้
                (ตรงกับที่เคยแจกใน plc_game/shipped_hashes.json) — ไม่ทับของที่ครูแก้
 """
@@ -16,7 +17,9 @@ import shutil
 import sys
 from pathlib import Path
 
-APP_NAME = "PLCTrainer"
+from . import APP_ID, OLD_APP_ID
+
+APP_NAME = APP_ID
 
 
 def frozen() -> bool:
@@ -33,11 +36,30 @@ def app_root() -> Path:
 def user_root() -> Path:
     """ราก ข้อมูลของผู้ใช้ (มี panels/ และ levels/) — เขียนได้เสมอ."""
     if frozen():
-        override = os.environ.get("PLCTRAINER_HOME")          # ใช้ทดสอบ .exe โดยไม่แตะ %APPDATA% จริง
+        override = os.environ.get("LOGIQ_HOME") or os.environ.get("PLCTRAINER_HOME")   # ทดสอบ .exe โดยไม่แตะ %APPDATA% จริง
         if override:
             return Path(override)
-        return Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME
+        base = Path(os.environ.get("APPDATA") or Path.home())
+        root = base / APP_NAME
+        migrate_old_user_dir(base / OLD_APP_ID, root)
+        return root
     return app_root()
+
+
+def migrate_old_user_dir(old: Path, new: Path) -> bool:
+    """เปลี่ยนชื่อโปรแกรมแล้ว: ถ้ายังไม่มีโฟลเดอร์ใหม่แต่มีของเดิม → คัดลอกทั้งโฟลเดอร์ (คะแนน ผัง ด่าน ตั้งค่า).
+    คัดลอก ไม่ย้าย — รุ่นเก่าที่ยังติดตั้งอยู่ใช้ต่อได้ · คืน True เมื่อคัดลอกจริง."""
+    if new.exists() or not old.is_dir():
+        return False
+    tmp = new.with_name(new.name + ".migrating")
+    try:
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.copytree(old, tmp)
+        os.replace(tmp, new)
+        return True
+    except OSError:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return False
 
 
 def data_dir() -> Path:

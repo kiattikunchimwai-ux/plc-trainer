@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "name": "กลับทางหมุน + เบรกเกอร์ (ลัดวงจรเหมือนจริง)",
+  "devices": [
+    {
+      "kind": "pushbutton",
+      "x": 0,
+      "y": 0,
+      "props": {
+        "label": "FWD",
+        "address": "X0",
+        "contact": "NO",
+        "color": "green",
+        "key": "1"
+      },
+      "id": "d3ade51f"
+    },
+    {
+      "kind": "pushbutton",
+      "x": 110,
+      "y": 0,
+      "props": {
+        "label": "REV",
+        "address": "X1",
+        "contact": "NO",
+        "color": "yellow",
+        "key": "2"
+      },
+      "id": "315b5f09"
+    },
+    {
+      "kind": "pushbutton",
+      "x": 220,
+      "y": 0,
+      "props": {
+        "label": "Stop",
+        "address": "X2",
+        "contact": "NO",
+        "color": "red",
+        "key": "3"
+      },
+      "id": "eab2a0e6"
+    },
+    {
+      "kind": "overload",
+      "x": 330,
+      "y": 0,
+      "props": {
+        "label": "OL1",
+        "address": "X3",
+        "contact": "NC",
+        "addr_motor": "Y0",
+        "trip_s": 0,
+        "hardwire": "on",
+        "ir_a": 1.9,
+        "trip_class": "10",
+        "reset": "manual",
+        "key": "4"
+      },
+      "id": "b2f6f3b4"
+    },
+    {
+      "kind": "breaker",
+      "x": 440,
+      "y": 0,
+      "props": {
+        "label": "Q1",
+        "address": "X4",
+        "addr_motor": "Y0",
+        "brk_type": "mpcb",
+        "rating_a": 2.0
+      },
+      "id": "f9d9dfbd"
+    },
+    {
+      "kind": "motor_rev",
+      "x": 120,
+      "y": 200,
+      "props": {
+        "label": "มอเตอร์ 0.75 kW",
+        "address": "Y0",
+        "addr_rev": "Y1",
+        "fla": 1.9,
+        "kw": 0.75,
+        "rpm": 1400,
+        "accel_s": 0.8,
+        "decel_s": 1.5
+      },
+      "id": "14bb47d7"
+    },
+    {
+      "kind": "lamp",
+      "x": 300,
+      "y": 180,
+      "props": {
+        "label": "หมุนหน้า",
+        "address": "Y0",
+        "color": "green"
+      },
+      "id": "25f0e157"
+    },
+    {
+      "kind": "lamp",
+      "x": 300,
+      "y": 290,
+      "props": {
+        "label": "หมุนกลับ",
+        "address": "Y1",
+        "color": "orange"
+      },
+      "id": "30c0e926"
+    },
+    {
+      "kind": "note",
+      "x": 640,
+      "y": 130,
+      "props": {
+        "label": "",
+        "text": "โจทย์: เหมือนกลับทางหมุน แต่มีเบรกเกอร์ Q1 (MPCB 2 A) ป้องกันมอเตอร์\nลองสั่ง Y0 กับ Y1 พร้อมกัน → กระแสลัดวงจร ~38 A → Q1 ตัดทันที มอเตอร์หยุด\nOL1 ต่อ 95-96 ตัดคอยล์: ทริปแล้วมอเตอร์หยุดเองแม้ PLC ยังสั่ง\nโปรแกรมที่ดี: X4 (Q1 ต่ออยู่) และ X3 (OL ปกติ) ต้องเป็นเงื่อนไขก่อนเดิน\n\nX0 FWD · X1 REV · X2 Stop · X3 OL (NC) · X4 Q1 aux (NO)\nY0 หมุนหน้า · Y1 หมุนกลับ",
+        "size": 9,
+        "width": 300,
+        "color": "yellow"
+      },
+      "id": "6fd797cc"
+    }
+  ]
+}

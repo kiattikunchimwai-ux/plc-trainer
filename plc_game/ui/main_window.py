@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from ..i18n import tr
+from ..i18n import tr, tr_data
 
 import time
 from collections import deque
@@ -24,9 +24,10 @@ from ..levels import FaultHunt, scores
 from ..ladder.check import check as check_ladder
 from ..ladder.model import Ladder
 from ..panel import PanelDoc, blocks_for, iolist
-from ..plc import PLCError, create_client, parse_device
+from ..plc import MODELS, PLCError, apply_model, create_client, parse_device
 from ..plc.soft_plc import SoftPLC
 from ..plc.poller import PLCPoller
+from ..iot import IoTHub
 from . import state, theme
 from .chart_widget import ChartWidget
 from .classroom_dlg import LoginDialog, ScoreDialog
@@ -170,10 +171,18 @@ class MainWindow(QMainWindow):
         from .gui_gc import GuiGC
         self._gc = GuiGC(self)                  # ก่อนเริ่ม thread ใด ๆ — กัน gc ลบวัตถุ Qt ผิด thread
         self._keyfilter = _KeyFilter(self)      # ต้องสร้างก่อนลูกตัวอื่น (ดูคำอธิบายในคลาส)
+        model = state.load().get("plc_model")
+        if model in MODELS:                     # รุ่นที่เลือกไว้ครั้งก่อน → เลขฐาน X/Y / frame / พอร์ต
+            cfg = apply_model(cfg, model)
         self.cfg = cfg
         self.xy_base = int(cfg.get("xy_base", 8))
         self.poller: PLCPoller | None = None
         self.soft: SoftPLC | None = None       # PLC ในตัวที่เชื่อมอยู่
+        self.iot = IoTHub(write=self._iot_write, xy_base=self.xy_base)
+        self.iot_svc = None                    # IoTServices (สร้างเมื่อเปิดหน้าต่าง IoT ครั้งแรก)
+        from ..export.tables import Recorder
+        self.recorder = Recorder()             # ⏺ บันทึกค่าตอนรัน → Excel / PDF
+        self._iot_tick = 0
         self.online = False
         self.panel_path: Path | None = None
         self.dirty = False
@@ -224,6 +233,9 @@ class MainWindow(QMainWindow):
         self.panel.request_write_word.connect(lambda a, v: self.macro.on_write(a, v, True))
         self.macro.message.connect(lambda s: self.log(s))
         self.macro.state_changed.connect(lambda s: self._on_macro_state(s))
+        self._rec_level = None           # กำลังอัดด่าน: ชื่อด่านที่จะสร้างเมื่อหยุดบันทึก ("" = ชื่ออัตโนมัติ)
+        from . import cond_builder
+        cond_builder.PICKER = self.pick_on_panel
         self.panel.selection_changed.connect(self.props.set_item)
         self.panel.props_requested.connect(lambda: self.side_r.open("props"))
         self.panel.changed.connect(self._on_panel_changed)
@@ -259,13 +271,13 @@ class MainWindow(QMainWindow):
             self._shelve_free_ladder()
         self._set_student(ui.get("student") or scores.GUEST, save=False)
         QShortcut(QKeySequence("F11"), self, activated=lambda: self.set_hmi(not self.hmi))
-        QShortcut(QKeySequence("Escape"), self, activated=lambda: self.hmi and self.set_hmi(False))
+        QShortcut(QKeySequence("Escape"), self, activated=self._on_escape)
         saved_exam = ExamSession.from_dict(ui.get("exam")) if ui.get("exam") else None
         if saved_exam:                               # ปิดโปรแกรมกลางการสอบ → กลับเข้าโหมดสอบเดิม
             self.start_exam(saved_exam, resumed=True)
         self.dirty = False
         self._update_title()
-        self.log(tr("PLC Trainer พร้อมใช้งาน — พิมพ์ HELP เพื่อดูคำสั่ง"))
+        self.log(tr("Logiq พร้อมใช้งาน — พิมพ์ HELP เพื่อดูคำสั่ง"))
 
     # ================= layout =================
     RIBBON_H = 96               # คิดใหม่จากเนื้อหาใน _apply_ribbon_height
@@ -276,7 +288,8 @@ class MainWindow(QMainWindow):
         h = QHBoxLayout(bar)
         h.setContentsMargins(8, 2, 8, 2)
         h.setSpacing(8)
-        logo = QLabel("⚡ PLC Trainer")
+        from .brand import logo_label
+        logo = logo_label(30)
         logo.setObjectName("Logo")
         h.addWidget(logo)
 
@@ -313,6 +326,9 @@ class MainWindow(QMainWindow):
         self.cb_backend.addItem("GX Simulator3 (SLMP)", "slmp")
         self.cb_backend.addItem(tr("Mock PLC (ทดสอบ)"), "mock")
         self.cb_backend.addItem(tr("PLC ในตัว (รัน ladder)"), "soft")
+        self.cb_backend.addItem("GX Simulator2 (GX Works2)", "gxsim2")
+        self.cb_backend.addItem("MX Component", "mx")
+        self.cb_backend.setItemData(self.cb_backend.count() - 1, tr("MX Component (GX Simulator2 / FX5)"), Qt.ToolTipRole)
         self.cb_backend.setCurrentIndex(max(0, self.cb_backend.findData(self.cfg.get("backend", "mock"))))
         self.ed_host = QLineEdit(str(self.cfg.get("host", "127.0.0.1")))
         self.ed_host.setFixedWidth(120)
@@ -328,6 +344,13 @@ class MainWindow(QMainWindow):
         box = QWidget()
         f = QFormLayout(box)
         f.setContentsMargins(10, 8, 10, 8)
+        self.cb_model = QComboBox()
+        for key, m in MODELS.items():
+            self.cb_model.addItem(m["label"], key)
+        self.cb_model.setCurrentIndex(max(0, self.cb_model.findData(self.cfg.get("plc_model", "iQ-R"))))
+        self.cb_model.setToolTip(tr("ตั้ง frame / พอร์ต / เลขฐาน X/Y ตามรุ่น PLC ให้อัตโนมัติ"))
+        self.cb_model.currentIndexChanged.connect(lambda _i: self.set_plc_model(self.cb_model.currentData()))
+        f.addRow(tr("รุ่น PLC"), self.cb_model)
         f.addRow("Host", self.ed_host)
         f.addRow("Port", self.sp_port)
         self._net_form = f
@@ -358,6 +381,12 @@ class MainWindow(QMainWindow):
         self.btn_student.setToolTip(tr("ลงชื่อเพื่อบันทึกคะแนนด่านตามรหัสนักเรียน"))
         self.btn_student.clicked.connect(self.login_student)
         h.addWidget(self.btn_student)
+        self.btn_new_version = QPushButton("⬆")
+        self.btn_new_version.setObjectName("Primary")
+        self.btn_new_version.hide()
+        self._new_version = None
+        self.btn_new_version.clicked.connect(lambda: self.show_about(self._new_version))
+        h.addWidget(self.btn_new_version)
         self.btn_support = QToolButton()
         self.btn_support.setText("☕")
         self.btn_support.setToolTip(tr("สนับสนุนผู้พัฒนา — โปรแกรมนี้ใช้ฟรี (พิมพ์ SUPPORT ก็ได้)"))
@@ -427,7 +456,7 @@ class MainWindow(QMainWindow):
         self.b_redo.setEnabled(False)
         b_scene = tool_button(tr("🏭  ฉาก\nตัวอย่าง"))
         make_tall(b_scene)
-        b_scene.setToolTip(tr("เปิดหน้าเริ่มต้น: ผังล่าสุด + ฉากโรงงานสำเร็จรูป 13 ฉาก"))
+        b_scene.setToolTip(tr("เปิดหน้าเริ่มต้น: ผังล่าสุด + ฉากโรงงานสำเร็จรูป"))
         b_scene.clicked.connect(self.show_quickstart)
         h.addWidget(ribbon_group(tr("ผังอุปกรณ์"), [
             [b_scene, b_new, b_open, self.b_undo],
@@ -436,7 +465,15 @@ class MainWindow(QMainWindow):
         b_io = tool_button(tr("☰  ตาราง I/O"))
         b_io.setToolTip(tr("ตาราง address ทั้งผัง + ค่าสด + Export CSV / GX Works3 / PDF"))
         b_io.clicked.connect(self.show_iolist)
-        h.addWidget(ribbon_group("I/O", [[b_io]]))
+        b_iot = tool_button(tr("📡  IoT"))
+        b_iot.setToolTip(tr("แดชบอร์ดมือถือ (QR) · Modbus TCP · MQTT — ต่อ HMI / Node-RED ใน LAN"))
+        b_iot.clicked.connect(self.show_iot)
+        self.b_export = tool_button(tr("⇩  ส่งออก"))
+        self.b_export.setToolTip(tr("ส่งออกรายงาน Excel / PDF: ค่าตอนรัน · ladder · ตาราง I/O · รายงานนักเรียน · รายการอุปกรณ์ (BOM)"))
+        self.b_export.setPopupMode(QToolButton.InstantPopup)
+        self.b_export.setMenu(self._export_menu())
+        make_tall(self.b_export)
+        h.addWidget(ribbon_group("I/O", [[b_io, self.b_export], [b_iot, None]]))
 
         self.btn_split = tool_button(tr("◫  แบ่งจอ"), checkable=True)
         self.btn_split.setToolTip(tr("แสดงผังอุปกรณ์และกราฟพร้อมกัน"))
@@ -448,6 +485,15 @@ class MainWindow(QMainWindow):
         b_hmi.setToolTip(tr("แสดงเฉพาะผังอุปกรณ์เต็มจอ เหมือนหน้าจอ HMI (F11 / Esc ออก)"))
         b_hmi.clicked.connect(lambda: self.set_hmi(True))
         h.addWidget(ribbon_group(tr("มุมมอง"), [[self.btn_split, b_fit], [self.btn_large, b_hmi]]))
+        # เดินสาย/มัลติมิเตอร์ อยู่บนหน้าแรกด้วย (เดิมมีเฉพาะแท็บแก้ไขผัง — ผู้ใช้หาไม่เจอ) · ซิงก์กับปุ่มในแท็บแก้ไขผัง
+        self.b_wire_home = tool_button(tr("🔌  เดินสาย"), checkable=True)
+        self.b_wire_home.setToolTip(tr("เปิดโหมดเดินสาย: วางแหล่งจ่าย/PLC จากหมวด เดินสาย / ตู้ควบคุม (แผงอุปกรณ์ซ้าย) "
+                                       "แล้วลากจากขั้วไปขั้ว · Delete = ลบสาย · คลิกขวาที่สาย = เปลี่ยนสี"))
+        self.b_wire_home.toggled.connect(self.set_wire_mode)
+        self.b_meter_home = tool_button(tr("📟  มัลติมิเตอร์"), checkable=True)
+        self.b_meter_home.setToolTip(tr("คลิกขั้วสองจุดเพื่อวัดแรงดัน/ความต่อเนื่อง — ใช้หาจุดเสียของวงจรที่เดินสาย"))
+        self.b_meter_home.toggled.connect(self.set_meter_mode)
+        h.addWidget(ribbon_group(tr("เดินสาย"), [[self.b_wire_home], [self.b_meter_home]]))
 
         self.sp_poll = QSpinBox()
         self.sp_poll.setRange(20, 1000)
@@ -553,6 +599,15 @@ class MainWindow(QMainWindow):
         b_zone.clicked.connect(lambda: self._add_annotation("zone"))
         h.addWidget(ribbon_group(tr("คำอธิบาย"), [[b_note], [b_zone]]))
 
+        self.b_wiremode = tool_button(tr("🔌  เดินสาย"), checkable=True)
+        self.b_wiremode.setToolTip(tr("ลากสายจากขั้วอุปกรณ์ ↔ ขั้ว PLC ↔ ซัพพลาย แล้วผังทำงานตามสายจริง "
+                                      "(วางตัว PLC จากหมวด เดินสาย / ตู้ควบคุม ก่อน) · Delete = ลบสาย · คลิกขวา = สี"))
+        self.b_wiremode.toggled.connect(self.set_wire_mode)
+        self.b_meter = tool_button(tr("📟  มัลติมิเตอร์"), checkable=True)
+        self.b_meter.setToolTip(tr("คลิกขั้วสองจุดเพื่อวัดแรงดัน/ความต่อเนื่อง — ใช้หาจุดเสียของวงจรที่เดินสาย"))
+        self.b_meter.toggled.connect(self.set_meter_mode)
+        h.addWidget(ribbon_group(tr("เดินสาย"), [[self.b_wiremode], [self.b_meter]]))
+
         b_io = tool_button(tr("☰  ตาราง I/O"))
         b_io.clicked.connect(self.show_iolist)
         b_assign = tool_button(tr("🔢  จัด Address"))
@@ -644,9 +699,14 @@ class MainWindow(QMainWindow):
         b_mopen.clicked.connect(lambda: self.open_macro())
         b_msave.clicked.connect(lambda: self.save_macro())
         self.b_mlevel.clicked.connect(self.macro_to_level)
+        self.b_reclevel = tool_button(tr("⏺  อัดด่าน\nจากการกด"), checkable=True)
+        make_tall(self.b_reclevel)
+        self.b_reclevel.setToolTip(tr("กดครั้งเดียว: เริ่มบันทึก → กดอุปกรณ์บนผังตามโจทย์ → กดอีกครั้ง = ได้ด่านใหม่ทันที "
+                                      "(เชื่อม PLC/Mock + ladder เฉลยไว้ จะได้เงื่อนไขตรวจ output ด้วย)"))
+        self.b_reclevel.toggled.connect(lambda on: self.record_level() if on else self.macro.stop_record())
         h.addWidget(ribbon_group(tr("บันทึก / เล่นซ้ำการกด (.plcmacro)"), [
-            [self.b_rec, b_mopen, self.b_mlevel], [self.b_play, b_msave, None]]))
-        self._teacher_lockables.append(self.b_mlevel)
+            [self.b_rec, b_mopen, self.b_mlevel, self.b_reclevel], [self.b_play, b_msave, None, None]]))
+        self._teacher_lockables += [self.b_mlevel, self.b_reclevel]
         h.addStretch(1)
         return tab
 
@@ -717,6 +777,43 @@ class MainWindow(QMainWindow):
         elif self.macro.state == "play":
             self.macro.stop_play()
 
+    def record_level(self, title: str = "") -> bool:
+        """อัดด่าน: เริ่มบันทึกการกด แล้วเมื่อหยุด สร้างด่านในห้องของผู้ใช้ให้ทันที."""
+        if self._exam_locked(tr("สร้างด่าน")) or self.levelp.busy or self.macro.state != "idle":
+            self.b_reclevel.blockSignals(True)
+            self.b_reclevel.setChecked(False)
+            self.b_reclevel.blockSignals(False)
+            return False
+        if not self.panel.items_by_id:
+            self.log(tr("ผังว่าง — วางอุปกรณ์หรือเปิดผังก่อนอัดด่าน"))
+            self.b_reclevel.setChecked(False)
+            return False
+        self._rec_level = title
+        self._rec_before = self.macro.macro
+        if not self.panel.sc.run_mode:
+            self.set_edit_mode(False)
+        if not self.macro.start_record(self._macro_panel_name()):
+            self._rec_level = None
+            return False
+        self.log(tr("⏺ เริ่มอัดด่าน — กดอุปกรณ์บนผังตามลำดับของโจทย์ แล้วกด ⏹ (หรือปุ่มอัดด่านอีกครั้ง) เมื่อเสร็จ"))
+        if self.poller is None:
+            self.log(tr("ℹ ยังไม่ได้เชื่อม PLC — จะได้เฉพาะลำดับการกด ไม่มีเงื่อนไขตรวจ output"))
+        return True
+
+    def _on_escape(self):
+        if getattr(self.panel, "_pick_cb", None) is not None:
+            self.panel.cancel_pick()
+        elif self.hmi:
+            self.set_hmi(False)
+
+    def pick_on_panel(self, callback) -> bool:
+        """ให้ตัวสร้างเงื่อนไขด่านเลือกอุปกรณ์ด้วยการคลิกบนผัง."""
+        self.raise_()
+        self.activateWindow()
+        self.panel.setFocus()
+        self.panel.begin_pick(callback)
+        return True
+
     def _on_macro_state(self, s: str):
         for b, want in ((self.b_rec, "rec"), (self.b_play, "play")):
             b.blockSignals(True)
@@ -724,6 +821,28 @@ class MainWindow(QMainWindow):
             b.blockSignals(False)
         self.b_rec.setText(tr("⏹  หยุดบันทึก") if s == "rec" else tr("⏺  บันทึกการกด"))
         self.b_play.setText(tr("⏹  หยุดเล่น") if s == "play" else tr("▶  เล่นซ้ำ"))
+        if s != "rec" and getattr(self, "b_reclevel", None) is not None:
+            self.b_reclevel.blockSignals(True)
+            self.b_reclevel.setChecked(False)
+            self.b_reclevel.blockSignals(False)
+            self.b_reclevel.setText(tr("⏺  อัดด่าน\nจากการกด"))
+        elif s == "rec" and self._rec_level is not None:
+            self.b_reclevel.blockSignals(True)
+            self.b_reclevel.setChecked(True)
+            self.b_reclevel.blockSignals(False)
+            self.b_reclevel.setText(tr("⏹  จบการอัด\n→ สร้างด่าน"))
+        if s == "idle" and self._rec_level is not None:
+            title, self._rec_level = self._rec_level, None
+            before = self._rec_before
+            QTimer.singleShot(0, lambda: self._finish_record_level(title, before))
+
+    def _finish_record_level(self, title: str, before):
+        """หลังหยุดบันทึก (MacroController ตั้ง .macro หลังส่งสถานะ idle) → สร้างด่านถ้าได้การกดใหม่."""
+        m = self.macro.macro
+        if m is None or m is before or not m.inputs:
+            self.log(tr("ไม่ได้สร้างด่าน — ไม่มีการกดระหว่างอัด"))
+            return None
+        return self.macro_to_level(title)
 
     def _macro_panel_name(self) -> str:
         return self.panel_path.name if self.panel_path else ""
@@ -759,7 +878,7 @@ class MainWindow(QMainWindow):
                  + (tr(" (บันทึกจากผัง {0})", m.panel) if m.panel and m.panel != self._macro_panel_name() else ""))
         return m
 
-    def macro_to_level(self):
+    def macro_to_level(self, title: str = ""):
         from ..panel.macro import to_draft
         if self._exam_locked(tr("สร้างด่าน")):
             return None
@@ -771,11 +890,13 @@ class MainWindow(QMainWindow):
         if dlg is None or not dlg._need_room():
             return None
         panel = ""
-        if self.panel_path is not None:
+        if self.panel_path is not None or self.panel.items_by_id:
             from ..levels import rooms
             panel = rooms.add_panel(dlg.room, *dlg.current_panel())       # ผังที่กดบันทึก ไปอยู่กับด่านในห้อง
             dlg.reload()
         d = to_draft(m, dlg.drafts, panel)
+        if title:
+            d.title = title
         dlg.add_draft(d)
         return d
 
@@ -875,6 +996,7 @@ class MainWindow(QMainWindow):
             dlg.try_requested.connect(self._check_level)
             dlg.saved.connect(self._on_level_saved)
             dlg.open_requested.connect(self._open_level_by_id)
+            dlg.record_requested.connect(lambda title: (dlg.hide(), self.record_level(title)))
             dlg.finished.connect(lambda _r: setattr(self, "_level_editor", None))
             dlg.destroyed.connect(lambda: setattr(self, "_level_editor", None))     # ปิดตอนซ่อนอยู่ = ไม่มี finished
             dlg.setAttribute(Qt.WA_DeleteOnClose)
@@ -1098,7 +1220,7 @@ class MainWindow(QMainWindow):
             self.log(f"🌐 {i18n.LANGS[code]}")
             return False
         msg = ("เปลี่ยนเป็นภาษาไทยแล้ว — เปิดโปรแกรมใหม่เลยไหม?" if code == "th"  # i18n: skip (ใช้ภาษาปลายทาง)
-               else "Language set to English — restart PLC Trainer now?")
+               else "Language set to English — restart Logiq now?")
         self.log("🌐 " + msg)
         if ask_restart and QMessageBox.question(self, "🌐", msg) == QMessageBox.Yes:
             self.restart_app()
@@ -1114,11 +1236,43 @@ class MainWindow(QMainWindow):
             QApplication.quit()
 
     # ---------- สนับสนุนผู้พัฒนา ----------
-    def show_about(self):
+    def show_about(self, info=None):
         from .about_dlg import AboutDialog
-        dlg = AboutDialog(self, str(self.cfg.get("update_url", "") or ""))
+        dlg = AboutDialog(self, str(self.cfg.get("update_url", "") or ""), info)
+        dlg.install_ready.connect(self._install_update)
         dlg.show()
         return dlg
+
+    # ---------- อัปเดตในโปรแกรม ----------
+    def auto_check_update(self, fetch=None, background: bool = True) -> bool:
+        """เช็กเวอร์ชันใหม่เงียบ ๆ วันละครั้ง (ไม่เช็กตอนสอบ) — พบแล้วแสดงปุ่ม ⬆ ที่แถบบน."""
+        from .update_ctl import UpdateChecker, should_auto_check
+        if self.exam or not should_auto_check(self.cfg):
+            return False
+        self._upd = UpdateChecker(str(self.cfg["update_url"]), self, fetch)
+        self._upd.found.connect(self._on_new_version)
+        self._upd.start(background)
+        return True
+
+    def _on_new_version(self, info):
+        if self.exam:
+            return
+        self.btn_new_version.setText(tr("⬆ v{0}", info.version))
+        self.btn_new_version.setToolTip(tr("มีเวอร์ชันใหม่ v{0} — คลิกเพื่ออัปเดต", info.version))
+        self._new_version = info
+        self.btn_new_version.show()
+        self.log(tr("🎉 มีเวอร์ชันใหม่ v{0} — กดปุ่ม ⬆ ที่แถบบนเพื่ออัปเดต", info.version))
+
+    def _install_update(self, path: str, kind: str, launch=None):
+        """ไฟล์อัปเดตตรวจแล้ว: ปิดหน้าต่าง (ถามบันทึกผังก่อน) → เริ่มตัวติดตั้ง → ออกจากโปรแกรม."""
+        from .update_ctl import launch_installer
+        if not self.close():           # ผู้ใช้กดยกเลิกตอนถามบันทึก → ยังไม่ติดตั้ง
+            self.log(tr("ยกเลิกการอัปเดต — ไฟล์ที่โหลดไว้: {0}", path))
+            return False
+        if (launch or launch_installer)(path, kind):
+            QApplication.quit()
+            return True
+        return False
 
     def show_support(self) -> SupportDialog:
         dlg = SupportDialog(self)
@@ -1141,7 +1295,7 @@ class MainWindow(QMainWindow):
             text = tr("🏆 ผ่าน 3 ดาวครบ <b>{0} ด่าน</b> แล้ว! เก่งมาก<br>", three)
         else:
             text = tr("⭐ ได้ 3 ดาว! ยินดีด้วย<br>")
-        text += tr("PLC Trainer ใช้ฟรี — ถ้าชอบ ร่วมสนับสนุนให้มีด่านใหม่ ๆ ได้นะ")
+        text += tr("Logiq ใช้ฟรี — ถ้าชอบ ร่วมสนับสนุนให้มีด่านใหม่ ๆ ได้นะ")
         toast = SupportToast(self, text)
         toast.support_clicked.connect(self.show_support)
         toast.never_clicked.connect(lambda: (state.update(support_never=True),
@@ -1249,7 +1403,7 @@ class MainWindow(QMainWindow):
                 self.cb_level.setCurrentIndex(0)
 
         return [
-            TStep(tr("ยินดีต้อนรับสู่ PLC Trainer 👋"),
+            TStep(tr("ยินดีต้อนรับสู่ Logiq 👋"),
                   tr("บทเรียนนี้จะพาทำ 6 ขั้นสั้น ๆ (ประมาณ 2 นาที):<br>"
                   "เชื่อม PLC → เปิดด่าน 1 → กดปุ่มบนผัง → ดูกราฟ → ตรวจคำตอบ<br><br>"
                   "ทำตามกรอบสีฟ้าที่ไฮไลต์ไว้ — คลิกได้เฉพาะในกรอบ")),
@@ -1401,6 +1555,7 @@ class MainWindow(QMainWindow):
         self._save_exam()
         self.set_edit_mode(False)
         self._apply_exam_lock(True)
+        self.stop_iot()                        # สอบ: ห้ามมีทางเขียน PLC จากภายนอก
         self._exam_timer.start()
         titles = {lv.id: lv.title for lv in self.levelp.levels}
         if self.levelp.level is None or not session.allows(self.levelp.level.id):
@@ -1459,7 +1614,7 @@ class MainWindow(QMainWindow):
             self.ribbon.setTabEnabled(i, not on)
         if on and self.ribbon.currentIndex() in (1, 4):
             self.ribbon.setCurrentIndex(2)
-        for w in (self.btn_edit, self.btn_edit2, self.st_mode, self.btn_student, self.library, self.faults,
+        for w in (self.btn_edit, self.btn_edit2, self.st_mode, self.b_wire_home, self.btn_student, self.library, self.faults,
                   self.cb_room, self.b_room, self.b_new_level, *self._teacher_lockables):
             w.setEnabled(not on)
         self.b_exam_end.setEnabled(on)
@@ -1808,7 +1963,7 @@ class MainWindow(QMainWindow):
 
     def _fill_connect_menu(self, menu: QMenu):
         hints = {"soft": tr("วาด ladder ในโปรแกรมนี้ (แนะนำ)"), "mock": tr("ลองเล่นโดยไม่ต้องเขียน ladder"),
-                 "slmp": tr("ใช้คู่กับ GX Works3")}
+                 "slmp": tr("ใช้คู่กับ GX Works3"), "gxsim2": tr("ใช้คู่กับ GX Works2 (FX3U/FX3G)")}
         for kind, hint in hints.items():
             k = self.cb_backend.findData(kind)
             act = menu.addAction(f"{self.cb_backend.itemText(k)}  —  {hint}")
@@ -1997,10 +2152,25 @@ class MainWindow(QMainWindow):
         dlg = QuickStartDialog(self, current_backend=self.cb_backend.currentData())
         if dlg.exec() != QDialog.Accepted:
             return
+        self.apply_home(dlg)
+
+    def apply_home(self, dlg):
+        """ทำตามที่เลือกบนหน้าแรก (dlg.action / path / backend)."""
         if dlg.action == "new":
             self.new_panel()
         elif dlg.action == "browse":
             self.open_panel()
+        elif dlg.action == "levels":
+            if self.levelp.level is None and self.cb_level.count():
+                self.open_level(0)
+            self.show_levels()
+        elif dlg.action == "ladder":
+            dlg.backend = dlg.backend or "soft"
+            self.show_ladder()
+        elif dlg.action == "create":
+            self.new_level()
+        elif dlg.action == "wiring":
+            self.show_wiring()
         elif dlg.path and self._confirm_discard():
             self._load_panel(dlg.path)
             self.set_edit_mode(False)
@@ -2071,11 +2241,38 @@ class MainWindow(QMainWindow):
 
     def _update_title(self):
         name = self.panel_path.name if self.panel_path else tr("ผังใหม่")
-        self.setWindowTitle(f"PLC Trainer — {name}{' *' if self.dirty else ''}")
+        self.setWindowTitle(f"Logiq — {name}{' *' if self.dirty else ''}")
         self.lbl_doc.setText(f"📐 {name}{'  ●' if self.dirty else ''}")
         self.lbl_doc.setToolTip(tr("มีการแก้ไขที่ยังไม่บันทึก") if self.dirty else "")
 
+    def set_wire_mode(self, on: bool):
+        if on and self._exam_locked(tr("เดินสาย")):
+            on = False
+        if on:
+            self.set_edit_mode(True)
+            self.set_meter_mode(False)
+            self.log(tr("🔌 โหมดเดินสาย: ลากจากขั้วหนึ่งไปอีกขั้ว · แหล่งจ่าย 1 เฟส / 3 เฟส / DC และตัว PLC "
+                        "อยู่ในหมวด เดินสาย / ตู้ควบคุม · กด ▶ ใช้งาน เพื่อให้วงจรทำงานตามสาย"))
+        self.panel.set_wire_mode(on)
+        self._sync_checked((self.b_wiremode, self.b_wire_home), on)
+
+    def set_meter_mode(self, on: bool):
+        if on and self.panel.wire_mode:
+            self.set_wire_mode(False)
+        self.panel.set_meter_mode(on)
+        self._sync_checked((self.b_meter, self.b_meter_home), on)
+
+    @staticmethod
+    def _sync_checked(buttons, on: bool):
+        for b in buttons:
+            if b is not None and b.isChecked() != on:
+                b.blockSignals(True)
+                b.setChecked(on)
+                b.blockSignals(False)
+
     def set_edit_mode(self, edit: bool):
+        if not edit and getattr(self, "b_wiremode", None) is not None:
+            self._sync_checked((self.b_wiremode, self.b_wire_home), False)
         if edit and self.exam:
             self.log(tr("🔒 โหมดสอบ: แก้ไขผังไม่ได้"))
             edit = False
@@ -2115,6 +2312,9 @@ class MainWindow(QMainWindow):
         if not self.btn_edit.isChecked():
             self.set_edit_mode(True)
         self.show_view(self.panel)
+        if kind.startswith("kit:"):
+            self.panel.add_kit(kind[4:])
+            return
         it = self.panel.add_device(kind)
         if kind == "note" and not self.panel.sc.run_mode:      # วางป้ายแล้วพิมพ์ได้เลย
             self.panel.edit_text(it)
@@ -2140,6 +2340,8 @@ class MainWindow(QMainWindow):
         if self.levelp.level:                 # ด่าน: อ่าน X0–X17 / Y0–Y17 ด้วย (ให้ AI เห็นคอยล์ที่เขียนผิดเลข)
             names = list(dict.fromkeys(names + self.levelp.level.watch_addresses(self.xy_base)))
         names = list(dict.fromkeys(names + self.levelp.ladder_watch()))
+        if self.iot_svc is not None and self.iot_svc.any_running:     # address ที่ HMI/มือถือขออ่าน
+            names = list(dict.fromkeys(names + self.iot.take_wanted()))
         return blocks_for(names, self.xy_base)
 
     def _write_input_states(self):
@@ -2152,6 +2354,175 @@ class MainWindow(QMainWindow):
             self.connect_plc()
         else:
             self.disconnect_plc()
+
+    def set_plc_model(self, model: str):
+        """เลือกรุ่น PLC: ตั้งพอร์ต/frame ทันที — เลขฐาน X/Y มีผลเมื่อเปิดโปรแกรมใหม่ (ผัง/ด่านโหลดตามฐานไว้แล้ว)."""
+        if model not in MODELS:
+            return
+        new = apply_model(self.cfg, model)
+        self.cfg.update(new)
+        self.sp_port.setValue(new["port"])
+        state.update(plc_model=model)
+        msg = tr("รุ่น PLC: {0} — frame {1}, พอร์ต {2}", MODELS[model]["label"], new["frame"], new["port"])
+        if new["xy_base"] != self.xy_base:
+            msg += " · " + tr("เลข X/Y ฐาน {0} จะใช้เมื่อเปิดโปรแกรมใหม่", new["xy_base"])
+        self.log(msg)
+
+    # ---------- ส่งออกรายงาน ----------
+    EXPORTS = {   # kind → (นามสกุล, ตัวกรองไฟล์)
+        "rec_xlsx": ("xlsx", "Excel (*.xlsx)"), "rec_pdf": ("pdf", "PDF (*.pdf)"),
+        "ladder_pdf": ("pdf", "PDF (*.pdf)"), "io_xlsx": ("xlsx", "Excel (*.xlsx)"),
+        "student_pdf": ("pdf", "PDF (*.pdf)"), "student_xlsx": ("xlsx", "Excel (*.xlsx)"),
+        "bom_xlsx": ("xlsx", "Excel (*.xlsx)"), "bom_pdf": ("pdf", "PDF (*.pdf)"),
+    }
+
+    def _export_menu(self) -> QMenu:
+        m = QMenu(self)
+        self.act_record = m.addAction(tr("⏺  เริ่มบันทึกค่าตอนรัน"), self.toggle_recording)
+        m.addAction(tr("ค่าตอนรัน → Excel (ข้อมูล + กราฟ)…"), lambda: self.export_report("rec_xlsx"))
+        m.addAction(tr("ค่าตอนรัน → PDF (Timing diagram)…"), lambda: self.export_report("rec_pdf"))
+        m.addSeparator()
+        m.addAction(tr("Ladder ทั้งโปรแกรม → PDF…"), lambda: self.export_report("ladder_pdf"))
+        m.addAction(tr("ตาราง I/O → Excel…"), lambda: self.export_report("io_xlsx"))
+        m.addSeparator()
+        m.addAction(tr("รายงานนักเรียน → PDF…"), lambda: self.export_report("student_pdf"))
+        m.addAction(tr("รายงานนักเรียน → Excel…"), lambda: self.export_report("student_xlsx"))
+        m.addSeparator()
+        m.addAction(tr("รายการอุปกรณ์ (BOM) → Excel…"), lambda: self.export_report("bom_xlsx"))
+        m.addAction(tr("รายการอุปกรณ์ (BOM) → PDF…"), lambda: self.export_report("bom_pdf"))
+        return m
+
+    def toggle_recording(self):
+        r = self.recorder
+        if r.active:
+            r.stop()
+            self.act_record.setText(tr("⏺  เริ่มบันทึกค่าตอนรัน"))
+            self.log(tr("⏹ หยุดบันทึก — {0} จุดข้อมูล · ส่งออกได้จากเมนู ส่งออก", len(r.samples)))
+        else:
+            r.start()
+            self.act_record.setText(tr("⏹  หยุดบันทึก"))
+            self.log(tr("⏺ เริ่มบันทึกค่าตอนรัน (สูงสุด ~1 ชั่วโมง)"))
+
+    def _report_samples(self):
+        """ข้อมูลที่บันทึกไว้ หรือ 60 วินาทีล่าสุดถ้ายังไม่เคยบันทึก."""
+        if self.recorder.samples:
+            return self.recorder.samples, tr("บันทึกเมื่อ {0}", self.recorder.started)
+        h = list(self._history)
+        t0 = h[0][0] if h else 0.0
+        return [(t - t0, s) for t, s in h], tr("60 วินาทีล่าสุด")
+
+    def _report_names(self, samples) -> list[str]:
+        from ..export.tables import names_in
+        from ..panel import iolist
+        have = names_in(samples)
+        mine = [r.address for it in self.panel.items_by_id.values() for r in iolist.rows([it.spec], self.xy_base)]
+        names = [n for n in dict.fromkeys(mine) if n in have] or have
+        return names[:40]
+
+    def _doc_title(self) -> str:
+        return self.panel_path.stem if self.panel_path else tr_data(self.panel.doc_name) or tr("ผังใหม่")
+
+    def export_report(self, kind: str, path: str | None = None) -> str | None:
+        """ส่งออกรายงานชนิด kind (ดู EXPORTS) — คืน path หรือ None ถ้ายกเลิก/ไม่มีข้อมูล."""
+        if self._exam_locked(tr("ส่งออกรายงาน")):
+            return None
+        from ..export import tables, xlsx
+        from . import export_pdf
+        ext, flt = self.EXPORTS[kind]
+        if kind.startswith("rec"):
+            samples, sub = self._report_samples()
+            if len(samples) < 2:
+                self.log(tr("✖ ยังไม่มีค่าตอนรัน — เชื่อมต่อ PLC แล้วกด ⏺ บันทึก หรือเปิดไว้สักครู่"))
+                return None
+        if path is None:
+            stem = f"{self._doc_title()}_{kind.split('_')[0]}_{time.strftime('%Y%m%d_%H%M')}"
+            path, _ = QFileDialog.getSaveFileName(self, tr("ส่งออกรายงาน"), f"{stem}.{ext}", flt)
+            if not path:
+                return None
+        title = self._doc_title()
+        if kind.startswith("rec"):
+            names = self._report_names(samples)
+            if kind == "rec_xlsx":
+                head, rows = tables.recording_table(samples, names)
+                words = [i + 2 for i, n in enumerate(names) if not parse_device(n, self.xy_base).is_bit]
+                xlsx.write(path, [(tr("ค่าตอนรัน"), head, rows)], tr("ค่าตอนรัน — {0}", title), [sub],
+                           chart={"sheet": 0, "cols": words or list(range(2, min(len(head), 6) + 1)),
+                                  "title": tr("ค่าตอนรัน")})
+            else:
+                export_pdf.timing_pdf(path, samples, names, tr("Timing diagram — {0}", title),
+                                      is_bit=lambda n: parse_device(n, self.xy_base).is_bit)
+        elif kind == "ladder_pdf":
+            cv = self.ladderv.canvas
+            cv.close_editor()
+            keep = (cv.uid, cv.rung, cv.rung_to)
+            cv.uid, cv.rung, cv.rung_to = 0, -1, -1          # ไม่พิมพ์กรอบเลือก
+            try:
+                name = self.ladderv.file.stem if getattr(self.ladderv, "file", None) else title
+                export_pdf.widget_pdf(path, cv, tr("Ladder — {0}", name), tr("ผัง {0}", title))
+            finally:
+                cv.uid, cv.rung, cv.rung_to = keep
+                cv.update()
+        elif kind == "io_xlsx":
+            from ..panel import iolist
+            head, rows = tables.iolist_table(iolist.rows([it.spec for it in self.panel.items_by_id.values()], self.xy_base))
+            xlsx.write(path, [(tr("ตาราง I/O"), head, rows)], tr("ตาราง I/O — {0}", title))
+        elif kind.startswith("student"):
+            sid = self.levelp.student
+            who = next((s.label for s in classroom.load_students() if s.sid == sid), sid)
+            head, rows, summary = tables.student_table(sid, self.levelp.levels, scores.load())
+            if kind == "student_pdf":
+                export_pdf.table_pdf(path, tr("รายงานผลการฝึก — {0}", who), head, rows, summary)
+            else:
+                xlsx.write(path, [(tr("ผลรายด่าน"), head, rows)], tr("รายงานผลการฝึก — {0}", who), summary)
+        else:
+            head, rows = tables.bom_table(self.panel.to_doc().devices, self.xy_base)
+            if kind == "bom_xlsx":
+                xlsx.write(path, [("BOM", head, rows)], tr("รายการอุปกรณ์ (BOM) — {0}", title))
+            else:
+                export_pdf.table_pdf(path, tr("รายการอุปกรณ์ (BOM) — {0}", title), head, rows, landscape=True)
+        self.log(tr("⇩ ส่งออก: {0}", path))
+        return str(path)
+
+    # ---------- IoT ----------
+    def _iot_write(self, device: str, value: int, is_word: bool):
+        """เรียกจาก thread ของบริการ IoT — คิวของ poller thread-safe."""
+        p = self.poller
+        if p is None or self.exam:
+            return
+        (p.write_word if is_word else p.write_bit)(device, value)
+
+    def _iot_rows(self):
+        from ..iot.hub import IoRow
+        from ..panel import iolist
+        rows, seen = [], set()
+        for it in self.panel.items_by_id.values():
+            for r in iolist.rows([it.spec], self.xy_base):
+                if r.address not in seen:
+                    seen.add(r.address)
+                    main = r.prop == "address"
+                    label = r.label if main or not r.slot else f"{r.label} · {r.slot}"
+                    rows.append(IoRow(r.address, r.io, label, it.spec.kind, control=main))
+        title = self.panel_path.stem if self.panel_path else self.panel.doc_name or tr("ผังใหม่")
+        self.iot.set_rows(rows, title)
+
+    def show_iot(self):
+        if self._exam_locked(tr("เปิด IoT")):
+            return None
+        from .iot_dlg import IoTDialog, IoTServices
+        if self.iot_svc is None:
+            self.iot_svc = IoTServices(self.iot, online=lambda: self.online)
+        self._iot_rows()
+        self.iot.update(dict(self._history[-1][1]) if self._history else {})
+        dlg = IoTDialog(self.iot_svc, self.panel_path.stem if self.panel_path else "", self)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.show()
+        self._iot_dlg = dlg
+        return dlg
+
+    def stop_iot(self):
+        if self.iot_svc is not None and self.iot_svc.any_running:
+            self.iot_svc.stop_all()
+            self.log(tr("ปิดบริการ IoT แล้ว"))
 
     def connect_plc(self):
         if self.poller:
@@ -2217,7 +2588,8 @@ class MainWindow(QMainWindow):
         if path == self.ladderv.file and bool(self.exam) == self.ladderv.exam:
             return
         self._checked_ladder = None
-        self.ladderv.open_file(path, exam=bool(self.exam))
+        lv = self.levelp.level
+        self.ladderv.open_file(path, exam=bool(self.exam), starter=lv.starter if lv else "")
         self._fill_ladder_addresses()
         if self.soft is not None:
             self.soft.unload()
@@ -2332,6 +2704,15 @@ class MainWindow(QMainWindow):
                 self._history.popleft()
         if self.levelp.runner is not None:
             self.levelp.feed(snap, t)
+        if self.recorder.active:
+            self.recorder.feed(t, snap)
+        if self.iot_svc is not None and self.iot_svc.any_running:
+            self._iot_tick += 1
+            if self._iot_tick % 40 == 1:            # ~2 วินาที: ผังอาจถูกแก้ → รายการบนมือถือตามทัน
+                self._iot_rows()
+            self.iot.update(snap)
+            if self.iot.wanted_changed and self.poller:
+                self.poller.set_watch(self._watch_blocks())
 
     def _set_online(self, on: bool):
         was = self.online
@@ -2592,6 +2973,10 @@ class MainWindow(QMainWindow):
         """KeyPress/KeyRelease จาก _KeyFilter → True ถ้าใช้กดอุปกรณ์บนผัง (กิน event)."""
         if e.isAutoRepeat() or e.modifiers() & (Qt.ControlModifier | Qt.AltModifier):
             return False
+        if e.key() == Qt.Key_Escape and getattr(self.panel, "_pick_cb", None) is not None:
+            if e.type() == QEvent.KeyPress:
+                self.panel.cancel_pick()                 # ยกเลิกการคลิกเลือกอุปกรณ์ (ไม่ว่าโฟกัสอยู่ไหน)
+            return True
         fw = QApplication.focusWidget()
         if fw is not None and self.ladderv.isAncestorOf(fw):
             return False
@@ -2629,6 +3014,7 @@ class MainWindow(QMainWindow):
         dlg = getattr(self, "_level_editor", None)
         if dlg is not None:
             dlg.stop_threads()
+        self.stop_iot()
         self.disconnect_plc()
         self.ladderv.shutdown()
         self.levelp.shutdown()

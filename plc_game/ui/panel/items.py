@@ -19,6 +19,7 @@ from ...panel.catalog import CATALOG, LAMP_COLORS
 from ...panel.model import DeviceSpec
 from .. import theme
 from . import paintkit as pk
+from . import skins
 
 BODY = 64          # ขนาดตัวอุปกรณ์มาตรฐาน
 DIM = QColor("#4A5568")
@@ -55,6 +56,7 @@ class DeviceItem(QGraphicsObject):
     request_write_word = Signal(str, int)   # เขียนค่าตัวเลข (D)
     W, H = BODY, BODY
     Z = 1                                   # ลำดับชั้นการวาด (กรอบโซน = -1, สายพาน = 0)
+    wired = False                           # โหมดเดินสาย: address หลักไม่ใช้ (ทำงานตามไฟที่ถึงขั้ว)
     FAULTS: dict[str, str] = {}             # ความผิดปกติที่ครูใส่ได้: รหัส -> คำอธิบาย
 
     def __init__(self, spec: DeviceSpec):
@@ -67,6 +69,7 @@ class DeviceItem(QGraphicsObject):
         self.slot_ok: dict[str, tuple[bool, str]] = {}   # prop -> (ถูกต้อง, ชื่อมาตรฐาน/ข้อความผิด)
         self._flash = False
         self.last_change = ""      # เวลาที่สถานะเปลี่ยนล่าสุด (สำหรับ tooltip)
+        self.cut = ""              # มอเตอร์: ไฟกำลังถูกตัดโดย OL/เบรกเกอร์ที่ทริป (ข้อความบอกว่าตัวไหน) — "" = ปกติ
         self.setPos(spec.x, spec.y)
         self.setFlags(QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemIsMovable
                       | QGraphicsItem.ItemSendsGeometryChanges)
@@ -118,9 +121,33 @@ class DeviceItem(QGraphicsObject):
         ok, name = self.slot_ok.get(prop, (False, ""))
         return name if ok else ""
 
+    # ---------- ไฟกำลัง (OL ตัดตรง 95-96 / เบรกเกอร์ / ฟิวส์) ----------
+    POWER_PROPS = ("address", "addr_rev", "addr_star", "addr_delta")
+
+    def power_addrs(self) -> set[str]:
+        """address ที่สั่งไฟกำลังเข้าอุปกรณ์นี้ (มอเตอร์) — OL/เบรกเกอร์ที่เฝ้า address เหล่านี้ตัดไฟได้."""
+        return {a for a in (self.addr_of(p) for p in self.POWER_PROPS) if a}
+
+    def is_shorted(self) -> bool:
+        """มีกระแสลัดวงจรไหลอยู่ตอนนี้ (เฉพาะมอเตอร์ที่สั่งผิดจนเฟสชนกัน และยังไม่ถูกตัดไฟ)."""
+        return False
+
+    def check_power(self) -> str:
+        """ถามผังว่าไฟกำลังของอุปกรณ์นี้ถูกตัดไหม → เก็บไว้ที่ self.cut แล้วคืนค่า."""
+        v = self.panel_view()
+        mine = self.power_addrs()
+        cut = v.power_cut_reason(mine, self) if (v is not None and mine and hasattr(v, "power_cut_reason")) else ""
+        if cut != self.cut:
+            self.cut = cut
+            self.update()
+        return cut
+
+    def cut_text(self) -> str:
+        return tr(" · ⛔ ไฟถูกตัดโดย {0}", self.cut) if self.cut else ""
+
     def emit_bit(self, prop: str, value: int):
         a = self.addr_of(prop)
-        if a:
+        if a and not (self.wired and prop == "address"):
             self.request_write.emit(a, int(value))
 
     def input_signals(self) -> list[tuple[str, int, bool]]:
@@ -214,7 +241,12 @@ class DeviceItem(QGraphicsObject):
     # ---------- painting ----------
     def paint(self, p: QPainter, opt, widget=None):
         p.setRenderHint(QPainter.Antialiasing)
-        self.paint_body(p)
+        pk.BEZEL_HOOK = skins.bezel_hook(self)
+        try:
+            self.paint_body(p)
+        finally:
+            pk.BEZEL_HOOK = None
+        skins.paint_nameplate(self, p)
         self.paint_caption(p)
         if self.fault and not self.faults_hidden():
             r = self.body_rect()
@@ -395,6 +427,8 @@ class InputItem(DeviceItem):
 
 class PushButtonItem(InputItem):
     def paint_body(self, p):
+        if skins.paint_button(self, p):
+            return
         r = self.body_rect()
         pk.plate(p, r, 8)
         c = _color(self.prop("color", "green"))
@@ -590,6 +624,9 @@ class SensorItem(InputItem):
 
     def paint_body(self, p):
         r = self.body_rect()
+        if skins.paint_sensor_body(self, p):
+            self._paint_field(p, r)
+            return
         # สายไฟออกท้ายเซนเซอร์
         pk.cable(p, [QPointF(-6, -16), QPointF(-16, -17), QPointF(-27, -12)], width=3)
         # ฝาท้าย + LED 2 ดวง (เขียว = ไฟเลี้ยง, ส้ม = เอาต์พุต)
@@ -616,6 +653,9 @@ class SensorItem(InputItem):
         p.setFont(QFont("Segoe UI", 6, QFont.Bold))
         p.setPen(QColor("#9AC8FF"))
         p.drawText(QRectF(13, 5, 24, 12), Qt.AlignLeft | Qt.AlignVCenter, SENSE_TAG[self.sense])
+        self._paint_field(p, r)
+
+    def _paint_field(self, p, r):
         if self.sense == "photo":      # ลำแสง
             col = QColor("#FF6B6B") if self.actuated else QColor(255, 107, 107, 70)
             p.setPen(QPen(col, 2 if self.actuated else 1, Qt.DashLine))
@@ -677,6 +717,8 @@ class LampItem(OutputItem):
         r = self.body_rect()
         pk.plate(p, r, 8)
         k = self.bright if str(self.sprop("lamp_type")) == "incand" else (1.0 if self.lit else 0.0)
+        if skins.paint_lamp(self, p, k):
+            return
         pk.bezel(p, QPointF(0, 0), 24, 4)
         pk.dome(p, QPointF(0, 0), 19.5, c, k)
 
@@ -693,6 +735,7 @@ class MotorSim:
 
     def motor_step(self, dt, direction: int):
         """direction: 1 = หน้า, -1 = กลับ, 0 = ไม่มีไฟ."""
+        self.drive_dir = direction          # มีไฟเข้ามอเตอร์ไหม (เครื่องวัดรอบใช้หน่วงเวลาตอนสตาร์ท)
         jam = self.fault == "jammed"
         target = 0.0 if jam else float(direction)
         if jam:
@@ -717,20 +760,25 @@ class MotorSim:
         return abs(self.speed) * self.fnum("rpm", 1400)
 
     def motor_text(self) -> str:
+        if self.is_shorted() and self.current_a > 0:
+            return tr("⚠ ลัดวงจร {0:.0f} A", self.current_a)
         if not self.has_nameplate():
             return ""
         return f"{self.rpm_now():.0f} rpm · {self.current_a:.1f} A"
 
+
     def paint_meter(self, p):
-        """ป้ายเล็กเหนือมอเตอร์: รอบ + กระแส (เมื่อใส่สเปก FLA)."""
+        """ป้ายเล็กเหนือมอเตอร์: รอบ + กระแส (เมื่อใส่สเปก FLA) · ไฟถูกตัด = ⛔ ชื่ออุปกรณ์ที่ตัด."""
         txt = self.motor_text()
+        if self.cut:
+            txt = tr("⛔ ไฟถูกตัด") + (f" · {txt}" if txt and not self.is_shorted() else "")
         if not txt:
             return
         r = self.body_rect()
         p.setFont(FONT)
         w = p.fontMetrics().horizontalAdvance(txt) + 12
         box = QRectF(-w / 2, r.top() - 20, w, 16)
-        over = self.current_a > self.fnum("fla") * 1.05 and self.current_a > 0
+        over = (self.current_a > self.fnum("fla") * 1.05 and self.current_a > 0) or self.is_shorted() or bool(self.cut)
         p.setPen(QPen(QColor(theme.DANGER if over else theme.BORDER), 1))
         p.setBrush(QColor(theme.BG_PANEL))
         p.drawRoundedRect(box, 8, 8)
@@ -748,14 +796,15 @@ class MotorItem(MotorSim, OutputItem):
 
     def state_text(self):
         t = self.motor_text()
-        return super().state_text() + (f" · {t}" if t else "")
+        return super().state_text() + (f" · {t}" if t else "") + self.cut_text()
 
     def boundingRect(self):
         r = super().boundingRect()
         return r.adjusted(0, -14, 0, 0)
 
     def tick(self, dt):
-        self.motor_step(dt, 1 if self.on else 0)
+        cut = self.check_power()
+        self.motor_step(dt, 1 if (self.on and not cut) else 0)
         if self.speed:
             self.angle = (self.angle + 360 * dt * self.speed) % 360
             self.update()
@@ -764,7 +813,8 @@ class MotorItem(MotorSim, OutputItem):
 
     def paint_body(self, p):
         on_c = QColor(theme.SIGNAL_COLORS["Y"])
-        pk.motor_end(p, self.body_rect(), self.angle, self.speed != 0, ring=on_c if self.on else None)
+        ring = QColor(theme.DANGER) if self.cut else on_c if self.on else None
+        pk.motor_end(p, self.body_rect(), self.angle, self.speed != 0, ring=ring)
         self.paint_meter(p)
 
 
@@ -783,6 +833,7 @@ class BuzzerItem(OutputItem):
         p.setPen(QPen(DIM, 2))
         p.setBrush(QColor("#2B323C"))
         p.drawRoundedRect(r, 8, 8)
+        skins.pilot_ring(self, p, QPointF(-6, 0), 17)
         c = QColor("#F2D648") if self.on else QColor("#6B7686")
         p.setPen(QPen(c, 2))
         p.setBrush(c.darker(200))
@@ -1048,6 +1099,31 @@ def _bit(snap, addr) -> bool:
     return bool(addr) and bool(snap.get(addr, 0))
 
 
+def watched_current(dev, ir: float, bit_on: bool) -> float:
+    """กระแสที่อุปกรณ์ป้องกัน (OL/เบรกเกอร์/ฟิวส์) เห็น จากมอเตอร์ที่ address ตรงกับช่อง addr_motor.
+
+    ลัดวงจร → กระแสลัดวงจร (ไม่รู้ FLA ใช้ ค่าตั้ง×SHORT_MULT) · มอเตอร์ถูกตัดไฟ → 0 ·
+    มอเตอร์มีสเปก FLA → กระแสจริง · ไม่รู้กระแส → เท่าค่าตั้งเมื่อบิตสั่ง ON (พฤติกรรมเดิม)."""
+    for it in watched_motors(dev):
+        if it.is_shorted():
+            fla = it.fnum("fla") if isinstance(it, MotorSim) else 0.0
+            return physics.short_current(fla) if fla > 0 else ir * physics.SHORT_MULT
+        if it.cut:
+            return 0.0
+        if isinstance(it, MotorSim) and it.has_nameplate():
+            return it.current_a
+    return ir if bit_on else 0.0
+
+
+def watched_motors(dev):
+    """อุปกรณ์ที่ใช้ไฟกำลังจาก address ในช่อง addr_motor ของ dev."""
+    m = dev.addr_of("addr_motor")
+    v = dev.panel_view()
+    if not m or v is None:
+        return []
+    return [it for it in v.items_by_id.values() if it is not dev and m in it.power_addrs()]
+
+
 class OverloadItem(InputItem):
     """โอเวอร์โหลดรีเลย์: คลิก = ทริป/รีเซ็ต · ทริปเองได้ถ้ามอเตอร์ที่เฝ้าทำงานนานเกิน trip_s."""
     FAULTS = {"trip": tr("ทริปค้าง (มอเตอร์ร้อนเกิน)"), **INPUT_FAULTS}
@@ -1058,6 +1134,7 @@ class OverloadItem(InputItem):
         self.run_t = 0.0
         self.theta = 0.0           # ความร้อนสะสม (โมเดล I²t)
         self.current = 0.0
+        self.short_t = 0.0         # โหมดง่าย: เวลาที่เห็นลัดวงจร
         self.note = ""
 
     @property
@@ -1088,15 +1165,18 @@ class OverloadItem(InputItem):
         self.motor_on = _bit(snap, self.addr_of("addr_motor"))
 
     def _motor_current(self) -> float:
-        """กระแสจากมอเตอร์ที่ address ตรงกับช่อง 'มอเตอร์ที่เฝ้า' (ถ้ามอเตอร์ใส่สเปก FLA ไว้)."""
-        m = self.addr_of("addr_motor")
-        v = self.panel_view()
-        if m and v is not None:
-            for it in v.items_by_id.values():
-                if isinstance(it, MotorSim) and it.has_nameplate() and m in (it.addr_of("address"),
-                                                                             it.addr_of("addr_rev")):
-                    return it.current_a
-        return self.fnum("ir_a") if self.motor_on else 0.0   # ไม่รู้กระแสจริง = ถือว่าเท่ากระแสตั้ง
+        return watched_current(self, self.fnum("ir_a"), self.motor_on)
+
+    @property
+    def hardwire(self) -> bool:
+        """ต่อหน้าสัมผัส 95-96 อนุกรมคอยล์คอนแทคเตอร์ (งานจริง) → ทริปแล้วมอเตอร์หยุดเอง ไม่ต้องรอ PLC."""
+        return str(self.sprop("hardwire")) == "on"
+
+    def cuts(self, addrs: set[str]) -> str:
+        """ตัดไฟมอเตอร์ที่เฝ้าไหม (เรียกจาก PanelView.power_cut_reason) — คืนชื่อที่ตัด หรือ ""."""
+        if self.hardwire and self.tripped and self.addr_of("addr_motor") in addrs:
+            return tr("{0} (OL ทริป)", self.shown_label)
+        return ""
 
     def tick(self, dt):
         if self.thermal:
@@ -1111,6 +1191,14 @@ class OverloadItem(InputItem):
             if self.current or self.theta > 1e-3:
                 self.update()
             return
+        if not self.actuated and any(m.is_shorted() for m in watched_motors(self)):
+            self.short_t += dt                # โหมดง่าย (ไม่ได้ตั้ง Ir): ลัดวงจร → ไบเมทัลร้อนจัด ทริปใน ~1 s
+            if self.short_t >= 1.0:
+                self.set_actuated(True)
+                self.short_t = 0.0
+            self.update()
+            return
+        self.short_t = 0.0
         if self.trip_s > 0 and self.motor_on and not self.actuated:
             self.run_t += dt
             if self.run_t >= self.trip_s:
@@ -1205,6 +1293,8 @@ class ContactorItem(OutputItem):
         return [(a, int(self.aux), False)] if a else []
 
     def paint_body(self, p):
+        if skins.paint_contactor(self, p):
+            return
         r = self.body_rect()
         on_c = QColor(theme.SIGNAL_COLORS["Y"])
         pk.plate(p, r, 4, fill="#BCC3CD", edge="#E8ECF1")
@@ -1307,8 +1397,16 @@ class CylinderItem(DeviceItem):
         self.sol_conflict = False    # 5/3 ถูกสั่ง A และ B พร้อมกัน
         self.reed = {"addr_ret": True, "addr_ext": False}
 
+    def ext_valve(self):
+        """วาล์วแยกที่ต่อท่อมา (link_valve) — None = ใช้วาล์วในตัว."""
+        v = self.linked("link_valve")
+        return v if (v is not None and hasattr(v, "cyl_spool")) else None
+
     @property
     def valve_kind(self) -> str:
+        v = self.ext_valve()
+        if v is not None:
+            return v.cyl_valve_kind()
         return str(self.prop("valve", "single") or "single")
 
     @property
@@ -1328,11 +1426,24 @@ class CylinderItem(DeviceItem):
         return self.spool == "ext"
 
     def air_bar(self) -> float:
-        """ความดันลมที่ได้: จากปั๊มลมที่ผูกไว้ (ถ้ามี) หรือค่าที่ตั้ง."""
+        """ความดันลมที่ได้: จากปั๊มลม/FRL ที่ผูกไว้ → ลมของวาล์วแยกที่ต่อมา → ค่าที่ตั้ง."""
         comp = self.linked("link_air")
         if comp is not None and hasattr(comp, "bar"):
             return comp.bar
+        v = self.ext_valve()
+        if v is not None:
+            return v.air_bar()
         return self.fnum("pressure_bar", 6.0)
+
+    def flow_factor(self, extend: bool) -> float:
+        """วาล์วปรับความเร็วที่ผูกกับกระบอกนี้ (คูณกันถ้ามีหลายตัว)."""
+        v = self.panel_view()
+        k = 1.0
+        if v is not None:
+            for it in v.items_by_id.values():
+                if hasattr(it, "factor") and str(it.prop("link_cyl", "") or "") == self.spec.id:
+                    k *= it.factor(extend)
+        return k
 
     def stroke_time(self, extend: bool) -> float | None:
         """เวลาเคลื่อนสุดระยะ (s) — None = ไม่ขยับ (ลมต่ำกว่า 2 bar / โหลดหนักเกิน)."""
@@ -1373,6 +1484,14 @@ class CylinderItem(DeviceItem):
     def _update_spool(self):
         old = (self.spool, self.sol_conflict)
         self.sol_conflict = False
+        v = self.ext_valve()
+        if v is not None:                                # ต่อท่อจากวาล์วแยก: เคลื่อนตามแกนวาล์วนั้น
+            sp = v.cyl_spool()
+            self.spool = ("ext" if sp == "ext" else "ret") if self.single_acting else sp
+            self.sol_conflict = bool(getattr(v, "conflict", False))
+            if (self.spool, self.sol_conflict) != old:
+                self.update()
+            return
         if self.single_acting or self.valve_kind == "single":   # สปริงดันแกนวาล์วกลับ
             self.spool = "ext" if self.sol_a else "ret"
         elif self.double:      # 5/2 สองโซลินอยด์: ค้างตำแหน่งเดิมถ้าไม่มี/มีทั้งสองสัญญาณ
@@ -1407,7 +1526,7 @@ class CylinderItem(DeviceItem):
         self._update_spool()
         target, t, uses_air = self._motion()
         if target != self.pos_k and t is not None:
-            step = dt / t
+            step = dt / t * self.flow_factor(target > self.pos_k)
             if self.fault == "slow":
                 step /= 4
             old = self.pos_k
@@ -1516,7 +1635,17 @@ class CylinderItem(DeviceItem):
         on_c = QColor(theme.SIGNAL_COLORS["Y"])
         # ---- วาล์ว 5/2 · 5/3 · 3/2 (ใช้พื้นที่กว้าง 52 px เท่าเดิม) ----
         vx = r.left() + 22
-        self._paint_valve(p, vx, on_c)
+        ev = self.ext_valve()
+        if ev is None:
+            self._paint_valve(p, vx, on_c)
+        else:                            # ต่อท่อจากวาล์วแยก: แสดงป้ายชื่อวาล์วแทนสัญลักษณ์ในตัว
+            tag = QRectF(vx, -11, 52, 22)
+            p.setPen(QPen(QColor("#4FA3FF"), 1.2, Qt.DashLine))
+            p.setBrush(QColor("#1B2633"))
+            p.drawRoundedRect(tag, 5, 5)
+            p.setFont(QFont("Segoe UI", 7, QFont.Bold))
+            p.setPen(QColor("#4FA3FF"))
+            p.drawText(tag, Qt.AlignCenter, "⇠ " + (ev.shown_label or "V"))
         # ท่อลม
         x0, x1 = self.BARREL
         p.setPen(QPen(QColor("#4FA3FF"), 1.5))
@@ -1900,6 +2029,18 @@ ITEM_CLASSES.update(_EXT2_CLASSES)
 from .items_ext3 import CLASSES as _EXT3_CLASSES  # noqa: E402
 
 ITEM_CLASSES.update(_EXT3_CLASSES)
+
+from .items_pneu import CLASSES as _PNEU_CLASSES  # noqa: E402
+
+ITEM_CLASSES.update(_PNEU_CLASSES)
+
+from .items_iot import CLASSES as _IOT_CLASSES  # noqa: E402
+
+ITEM_CLASSES.update(_IOT_CLASSES)
+
+from .items_wiring import CLASSES as _WIRING_CLASSES  # noqa: E402
+
+ITEM_CLASSES.update(_WIRING_CLASSES)
 
 
 def make_item(spec: DeviceSpec) -> DeviceItem:

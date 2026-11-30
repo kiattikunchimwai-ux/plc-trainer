@@ -1,0 +1,59 @@
+id: 16_wiring
+order: 16
+title: "ด่าน 16: เดินสาย Start/Stop + คอนแทคเตอร์"
+title_en: "Level 16: Wire Start/Stop + contactor"
+desc: |
+  ladder ใส่ไว้ให้แล้ว — งานคือเดินสายจริงระหว่างปุ่ม ตัว PLC ซัพพลาย และคอนแทคเตอร์
+  ระบบอินพุตแบบ sink (S/S → +24V) · Start NO → X0 · Stop NC → X1 · Y0 → คอยล์ K1 (COM0 ต่อ +24V)
+  หน้าสัมผัสช่วย K1 → X2 เป็นสัญญาณป้อนกลับว่าคอนแทคเตอร์ดึงจริง
+  ต่อผิด = ไม่ทำงานเหมือนของจริง (ตรวจจากผล I/O เท่านั้น)
+desc_en: |
+  The ladder is provided — your job is the real wiring between buttons, the PLC, the power supply and the contactor.
+  Sink inputs (S/S → +24V) · Start NO → X0 · Stop NC → X1 · Y0 → K1 coil (COM0 to +24V)
+  K1 auxiliary contact → X2 as feedback that the contactor really pulled in
+  Wrong wiring = does not work, just like real hardware (checked by I/O only)
+panel: 16_wiring.plcpanel
+ladder: "LD X0;OR Y0;AND X1;OUT Y0"
+idle:
+  X0: 0
+  X1: 1
+  X2: 0
+cases:
+  - name: Stop ต่อแบบ NC
+    name_en: "Stop wired NC"
+    steps:
+      - wait 0.5
+      - do: expect X1 = 1 within 0.5
+        msg: ไม่กด Stop → X1 ต้อง ON (หน้าสัมผัส NC 11-12 + S/S)
+        msg_en: "Stop released → X1 must be ON (NC contact 11-12 + S/S)"
+        hint: "ต่อ S/S → +24V ก่อน แล้ว Stop 11 → X1, Stop 12 → 0V"
+        hint_en: "Connect S/S → +24V first, then Stop 11 → X1, Stop 12 → 0V"
+  - name: Start แล้วหลอดติดค้าง
+    name_en: "Start latches the lamp"
+    steps:
+      - pulse X0 0.4
+      - do: expect Y0 = 1 within 0.6
+        msg: กด Start → X0 ON → Y0 ON
+        msg_en: "Press Start → X0 ON → Y0 ON"
+        hint: "Start 13 → X0, Start 14 → 0V"
+        hint_en: "Start 13 → X0, Start 14 → 0V"
+      - do: expect X2 = 1 within 0.6
+        msg: K1 ดึงจริง → หน้าสัมผัสช่วยส่ง X2 ON
+        msg_en: "K1 really pulls in → auxiliary contact gives X2 ON"
+        hint: "Y0 → K1 A1, K1 A2 → 0V, COM0 → +24V · K1 13 → X2, K1 14 → 0V"
+        hint_en: "Y0 → K1 A1, K1 A2 → 0V, COM0 → +24V · K1 13 → X2, K1 14 → 0V"
+      - do: hold Y0 = 1 for 1
+        msg: ปล่อย Start แล้วยังติดค้าง
+        msg_en: "Still on after releasing Start"
+  - name: Stop ดับ
+    name_en: "Stop turns it off"
+    steps:
+      - pulse X0 0.4
+      - wait 0.5
+      - pulse X1 0.4
+      - do: expect Y0 = 0 within 0.6
+        msg: กด Stop → Y0 ดับ
+        msg_en: "Press Stop → Y0 off"
+      - do: expect X2 = 0 within 0.6
+        msg: K1 ปล่อย → X2 OFF
+        msg_en: "K1 drops out → X2 OFF"

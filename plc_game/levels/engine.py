@@ -181,6 +181,7 @@ class Level:
     path: Path | None = None
     reset_len: int = 0          # จำนวนขั้นตอน reset ที่ใส่หน้าทุกข้อ
     faults: FaultSpec | None = None
+    starter: str = ""           # ladder ที่ให้มาพร้อมด่าน (ด่านเดินสาย: โจทย์คือสาย ไม่ใช่ ladder)
 
     @property
     def is_fault_hunt(self) -> bool:
@@ -241,7 +242,8 @@ def level_from_data(data: dict, path: Path, xy_base: int = 8) -> Level:
     title = pick(str(data.get("title", path.stem)), data.get("title_en"))
     desc = pick(str(data.get("desc", "")), data.get("desc_en")).strip()
     return Level(str(data.get("id", path.stem)), title, desc,
-                 panel_path, idle, cases, settle, int(data.get("order", 0)), path, len(reset), faults)
+                 panel_path, idle, cases, settle, int(data.get("order", 0)), path, len(reset), faults,
+                 str(data.get("ladder", "") or ""))
 
 
 def load_all(folder: Path = LEVEL_DIR, xy_base: int = 8) -> list[Level]:

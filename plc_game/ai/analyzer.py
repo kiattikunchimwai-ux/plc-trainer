@@ -178,7 +178,36 @@ def _danger_findings(devices, history) -> list[Finding]:
             out.extend(_dc_findings(d, history))
         if d.kind == "stepper":
             out.extend(_step_findings(d, history))
-    return out
+    return out + _protect_note(devices, history)
+
+
+SHORT_PAIRS = {"motor_rev": ("address", "addr_rev"), "motor_yd": ("addr_star", "addr_delta"),
+               "dc_motor": ("address", "addr_rev")}
+
+
+def _had_short(devices, history) -> bool:
+    for d in devices:
+        keys = SHORT_PAIRS.get(d.kind)
+        if not keys or (d.kind == "dc_motor" and str(d.props.get("drive", "brushed") or "brushed") == "bldc"):
+            continue
+        a, b = (str(d.props.get(k, "") or "").upper() for k in keys)
+        if a and b and any(st.get(a) and st.get(b) for _, st in history):
+            return True
+    return False
+
+
+def _protect_note(devices, history) -> list[Finding]:
+    """มีการลัดวงจร → บอกผลในงานจริง: เบรกเกอร์/ฟิวส์บนผังตัดไฟ (หรือแนะนำให้ใส่)."""
+    if not _had_short(devices, history):
+        return []
+    brk = [d for d in devices if d.kind == "breaker"]
+    if brk:
+        names = ", ".join(str(d.props.get("label", "") or d.kind) for d in brk)
+        return [Finding(tr("ผลในงานจริง: เบรกเกอร์/ฟิวส์ ({0}) ตัดไฟทันที เครื่องหยุดทั้งเครื่อง", names),
+                        [tr("ต้องหาสาเหตุและแก้โปรแกรมก่อนรีเซ็ต — รีเซ็ตซ้ำทั้งที่ยังลัดวงจรจะทริปอีก"),
+                         tr("ใช้หน้าสัมผัสช่วยของเบรกเกอร์เข้า PLC เพื่อแจ้งเตือนและห้ามสตาร์ท")], "info")]
+    return [Finding(tr("ลองวางเบรกเกอร์/ฟิวส์บนผัง (หมวดความปลอดภัย) เพื่อดูผลลัดวงจรเหมือนงานจริง"),
+                    [tr("เลือก 'มอเตอร์ที่ป้องกัน' ให้ตรงกับมอเตอร์ แล้วกระแสลัดวงจรจะทำให้มันตัดทันที")], "info")]
 
 
 def _explain_check(r, trc: Trace, info, idx) -> Finding:
@@ -402,4 +431,5 @@ def analyze_live(history: list[tuple[float, dict]], devices: list[DeviceSpec]) -
     if flick:
         out.append(Finding(tr("Output กระพริบเร็วผิดปกติ: ") + ", ".join(flick),
                            [tr("มักเกิดจากคอยล์เดียวกันถูกเขียนหลายที่ (Double coil) หรือเงื่อนไขขัดกันเอง")], "warn"))
+    out += _protect_note(devices, history)
     return out or [Finding(tr("ไม่พบอาการผิดปกติที่ชัดเจน"), [tr("ถ้าต้องการตรวจละเอียด ให้เปิดด่านแล้วกด ▶ ตรวจคำตอบ")], "info")]

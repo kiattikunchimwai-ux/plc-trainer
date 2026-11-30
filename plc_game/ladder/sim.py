@@ -1,10 +1,11 @@
 """จำลองการ scan ของ ladder แบบ 3 ค่า: 0 / 1 / None (ไม่รู้) — สิ่งที่อ่านไม่ออกเป็น None ไม่เดา."""
 from __future__ import annotations
 
-from .model import (ARITH, BITS, COMPARE, CONTACT_OPS, OTHER_CONTACT, WIDE_FUNC, WIDE_WORDS, Ladder, Node, base_func, bit_name,
-                    pair, shift, word_name)
+from . import ext
+from .model import (ARITH, BITS, COMPARE, CONTACT_OPS, EXT_FUNC, OTHER_CONTACT, WIDE_FUNC, WIDE_WORDS, Ladder, Node, base_func,
+                    bit_name, pair, shift, word_name)
 
-MAX_SCAN_STEPS = 20000                # กันวนไม่จบในหนึ่ง scan (กระโดดย้อน)
+MAX_SCAN_STEPS = 100000               # กันวนไม่จบในหนึ่ง scan (กระโดดย้อน / FOR รอบมาก)
 CONST_BITS = {"SM400": 1, "SM401": 0, "SM402": 0, "SM403": 1,           # ระหว่างทำงาน (ไม่ใช่ scan แรก)
               "SM8000": 1, "SM8001": 0, "SM8002": 0, "SM8003": 1}
 CMP = {"=": lambda a, b: a == b, "<>": lambda a, b: a != b, ">": lambda a, b: a > b, "<": lambda a, b: a < b,
@@ -100,7 +101,7 @@ class Sim:
         return v - (1 << width) if v >> width - 1 else v
 
     def _word(self, a):
-        if a is None:
+        if a is None or isinstance(a, float):
             return None
         if not isinstance(a, int) and a[0] == "K":
             return self._digits(a, 16)
@@ -129,7 +130,7 @@ class Sim:
         pc, steps, frames, end = 0, 0, [], len(L.instrs)
         while pc < end:
             k, ins = pc, L.instrs[pc]
-            kd, op, args = L.kinds[k], ins.op, L.args[k]
+            kd, op, args = L.kinds[k], ins.op, self._args(k)
             pc, steps = pc + 1, steps + 1
             if steps > MAX_SCAN_STEPS:
                 self._runaway(k)
@@ -145,9 +146,9 @@ class Sim:
                     v = k_not(v)
             elif kd == "compare":
                 head, o = COMPARE.match(op).groups()
-                val = self._wide if o[0] == "D" else self._word
+                val = self._wide if o[0] == "D" else (lambda x: ext.read_float(self, x)) if o[0] == "E" else self._word
                 a, b = (val(x) for x in args) if len(args) == 2 else (None, None)
-                v = None if a is None or b is None else int(CMP[o.lstrip("D")](a, b))
+                v = None if a is None or b is None else int(CMP[o.lstrip("DE")](a, b))
             elif kd == "unknown_contact":
                 head, v = OTHER_CONTACT.match(op).group(1), None
             elif kd == "stack":
@@ -187,6 +188,13 @@ class Sim:
             else:
                 st[-1] = k_or(st[-1], v)
 
+    def _args(self, k):
+        """operand ของคำสั่ง k (ตัวจำลอง 3 ค่า: index Z ใช้ address ฐาน)."""
+        return self.L.args[k]
+
+    def _effects(self, k, args):
+        return self.L.effects(k)
+
     def _jump(self, k, op, st, mps, frames, pc) -> int:
         """คำสั่งถัดไปหลังคำสั่งกระโดด — ตัวจำลอง 3 ค่าไม่จำลองการกระโดด."""
         return pc
@@ -215,9 +223,9 @@ class Sim:
 
     def _output(self, k, op, args, c, power, dt):
         a0 = args[0] if args else None
-        if any(isinstance(a, tuple) and a[0] == "K" for a in args) and not self.L.effects(k)[2]:
+        if any(isinstance(a, tuple) and a[0] == "K" for a in args) and not self._effects(k, args)[2]:
             if c != 0:
-                for n in self.L.effects(k)[0]:
+                for n in self._effects(k, args)[0]:
                     self.mem[n] = None
             return
         if op in ("OUT", "OUTH") and isinstance(a0, tuple):
@@ -251,7 +259,7 @@ class Sim:
         go = k_rise(self._edge((k,), c), c) if pulse else c
         if go == 0:
             return
-        w, _, ok = self.L.effects(k)
+        w, _, ok = self._effects(k, args)
         if not ok or rep:              # สะสมทุก scan: ค่าขึ้นกับเวลา scan จริง จึงไม่รู้
             for n in w:
                 self.mem[n] = None
@@ -265,6 +273,8 @@ class Sim:
         return is_accumulating(self.L, k)
 
     def _compute(self, f, args, w) -> dict:
+        if f in EXT_FUNC:
+            return ext.compute(self, f, args, w)
         if f in WIDE_FUNC:
             return self._compute_wide(f[1:], args, w)
         val = self._word

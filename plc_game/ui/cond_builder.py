@@ -41,8 +41,12 @@ def _is_bit(a: str) -> bool:
         return False
 
 
+# ตัวช่วยคลิกเลือกอุปกรณ์บนผังหน้าต่างหลัก: PICKER(callback) → True ถ้าเริ่มเลือกได้ (main_window ตั้งค่าให้)
+PICKER = None
+
+
 class AddrBox(_Combo):
-    """เลือกอุปกรณ์จากผัง หรือพิมพ์ address เอง (แป้นไทยก็พิมพ์ได้)."""
+    """เลือกอุปกรณ์จากผัง หรือพิมพ์ address เอง (แป้นไทยก็พิมพ์ได้) หรือ 🎯 คลิกบนผัง."""
     picked = Signal(str)
 
     def __init__(self, addr: str, items: list[tuple[str, str]], xy_base: int):
@@ -62,6 +66,8 @@ class AddrBox(_Combo):
             i = self.count() - 1
         self.setCurrentIndex(i)
         self.addItem(tr("⌨ พิมพ์ address เอง…"), None)
+        if PICKER is not None:
+            self.addItem(tr("🎯 คลิกเลือกบนผัง…"), "__pick__")
         self.activated.connect(self._chosen)
         self.lineEdit().editingFinished.connect(self._typed)
         self._addr = addr
@@ -78,6 +84,12 @@ class AddrBox(_Combo):
         return super().eventFilter(o, e)
 
     def _chosen(self, i: int):
+        if self.itemData(i) == "__pick__":               # คลิกอุปกรณ์บนผังหลัก
+            with QSignalBlocker(self):
+                self.setCurrentIndex(self.findData(self._addr))
+            if PICKER is not None:
+                PICKER(self.set_picked)
+            return
         if self.itemData(i) is None:                     # พิมพ์เอง: คืนชื่อเดิมแล้วเลือกข้อความไว้ให้พิมพ์ทับ
             with QSignalBlocker(self):
                 self.setCurrentIndex(self.findData(self._addr))
@@ -98,6 +110,16 @@ class AddrBox(_Combo):
         except ValueError as e:
             self.lineEdit().setStyleSheet(f"border:1px solid {theme.DANGER};")
             self.setToolTip(str(e))
+
+    def set_picked(self, a: str):
+        """ผลจากการคลิกบนผัง: เลือกในรายการ (เพิ่มถ้ายังไม่มี) แล้วแจ้งการเปลี่ยน."""
+        i = self.findData(a)
+        if i < 0:
+            self.insertItem(max(0, self.count() - 2), a, a)
+            i = self.findData(a)
+        with QSignalBlocker(self):
+            self.setCurrentIndex(i)
+        self._emit(a)
 
     def _emit(self, a):
         if a and a != self._addr:

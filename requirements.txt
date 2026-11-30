@@ -5,3 +5,4 @@ PyYAML>=6.0
 pytest>=8.0
 openpyxl>=3.1
 qrcode>=8.0
+pywin32>=306; sys_platform == "win32"   # MX Component (GX Simulator2 / GX Works2)

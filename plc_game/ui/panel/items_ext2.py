@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QFont, QPen, QPolygonF
 
 from .. import theme
 from . import items as base
+from . import skins
 from .items import DIM, TEXT, TEXT_DIM, DeviceItem, InputItem, OutputItem, WorkpieceItem, _bit
 from .items_ext import ON_X, ON_Y, _box, _emit_word, _sensor_dot
 
@@ -121,9 +122,10 @@ class Selector3Item(InputItem):
             c = QPointF(30 * math.cos(a), 6 + 30 * math.sin(a))
             p.setPen(QColor(theme.ACCENT2) if self.position == i - 1 else TEXT_DIM)
             p.drawText(QRectF(c.x() - 18, c.y() - 6, 36, 12), Qt.AlignCenter, n)
-        p.setPen(QPen(QColor("#9AA4B2"), 2))
-        p.setBrush(QColor("#1E242C"))
-        p.drawEllipse(QPointF(0, 8), 20, 20)
+        if not skins.pilot_ring(self, p, QPointF(0, 8), 22):
+            p.setPen(QPen(QColor("#9AA4B2"), 2))
+            p.setBrush(QColor("#1E242C"))
+            p.drawEllipse(QPointF(0, 8), 20, 20)
         p.save()
         p.translate(0, 8)
         p.rotate(self.position * 45)

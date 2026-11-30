@@ -220,6 +220,7 @@ class LevelEditorDialog(QDialog):
 
     try_requested = Signal(str)
     rooms_changed = Signal()
+    record_requested = Signal(str)   # วิซาร์ดเลือก "อัดจากการกด" → หน้าต่างหลักเริ่มบันทึก (ชื่อด่านที่ตั้งไว้)
 
     def __init__(self, parent=None, xy_base: int = 8, folder: Path = LEVEL_DIR, select: str | None = None,
                  room: str = "", lock_standard: bool = False):
@@ -620,7 +621,13 @@ class LevelEditorDialog(QDialog):
                 before = {p.name for p in self.folder.glob("*.plcpanel")}
                 panel = rooms.add_panel(self.room, doc, name)
         w = LevelWizard(self.folder, self.drafts, self.xy_base, panel, self)
-        if w.exec() != QDialog.Accepted or w.draft is None:
+        ok = w.exec() == QDialog.Accepted
+        if ok and w.method == "record":
+            if panel and panel not in before:
+                (self.folder / panel).unlink(missing_ok=True)       # ผังจะถูกเพิ่มอีกครั้งตอนอัดเสร็จ
+            self.record_requested.emit(w.ed_title.text().strip())
+            return None
+        if not ok or w.draft is None:
             if panel and panel not in before:
                 (self.folder / panel).unlink(missing_ok=True)       # ยกเลิก = ไม่ทิ้งผังค้างในห้อง
             return None

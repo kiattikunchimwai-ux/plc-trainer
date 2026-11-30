@@ -4,7 +4,7 @@
 **ทางลัดด้วย GitHub CLI** (ติดตั้งแล้ว `C:\Program Files\GitHub CLI\gh.exe`, ล็อกอินแล้ว) — หลังรัน make_release:
 ```
 $gh="C:\Program Files\GitHub CLI\gh.exe"; $v="release\v<ver>"
-& $gh release create v<ver> "$v\PLCTrainer-<ver>-win64.zip" "$v\version.json" "$v\SHA256SUMS.txt" --repo kiattikunchimwai-ux/plc-trainer --title "PLC Trainer v<ver>" --notes-file "$v\RELEASE_NOTES.md" --latest
+& $gh release create v<ver> "$v\Logiq-<ver>-setup.exe" "$v\Logiq-<ver>-portable.exe" "$v\Logiq-<ver>-win64.zip" "$v\version.json" "$v\SHA256SUMS.txt" --repo kiattikunchimwai-ux/plc-trainer --title "Logiq v<ver>" --notes-file "$v\RELEASE_NOTES.md" --latest
 .venv\Scripts\python.exe -I tools\gh_upload_site.py kiattikunchimwai-ux/plc-trainer release\repo "Release v<ver>"
 .venv\Scripts\python.exe tools\make_release.py --check
 ```
@@ -35,8 +35,8 @@ $gh="C:\Program Files\GitHub CLI\gh.exe"; $v="release\v<ver>"
    `.venv\Scripts\python.exe tools\make_release.py`
 4. GitHub → repo → **Releases** (แถบขวา) → **Draft a new release**
    - **Choose a tag** → พิมพ์ `v1.0.1` → *Create new tag*
-   - Title: `PLC Trainer v1.0.1` · Description: คัดจาก `release\v1.0.1\RELEASE_NOTES.md`
-   - ลากไฟล์ 3 ไฟล์มาวาง: `PLCTrainer-1.0.1-win64.zip`, `version.json`, `SHA256SUMS.txt`
+   - Title: `Logiq v1.0.1` · Description: คัดจาก `release\v1.0.1\RELEASE_NOTES.md`
+   - ลากไฟล์ 3 ไฟล์มาวาง: `Logiq-1.0.1-win64.zip`, `version.json`, `SHA256SUMS.txt`
    - ติ๊ก **Set as the latest release** → **Publish release**
 5. ตรวจว่าผู้ใช้จะเห็นรุ่นใหม่: `.venv\Scripts\python.exe tools\make_release.py --check`
    (ต้องขึ้น ✔ และเลขเวอร์ชันตรงกัน)

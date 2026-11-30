@@ -7,12 +7,13 @@ from dataclasses import dataclass
 from ..i18n import tr
 from ..plc.device import parse_device
 from .editor import BLANK
-from .model import (BITS, CALLS, COMPARE, CONTACT_OPS, DIGIT_OPS, JUMPS, KNOWN_FUNC, OTHER_CONTACT, RETS, WIDE_WORDS, Ladder,
-                    base_func, bit_name, fits, is_label, is_wide, pair, word_name)
+from . import ext
+from .model import (BITS, CALLS, COMPARE, CONTACT_OPS, DIGIT_OPS, JUMPS, KNOWN_FUNC, LOOPS, OTHER_CONTACT, RETS, WIDE_WORDS,
+                    Ladder, base_func, bit_name, fits, is_label, is_wide, pair, word_name)
 
 LIMIT = {"X": 1023, "Y": 1023, "M": 7679, "L": 7679, "B": 1023, "F": 1023, "V": 1023, "D": 7999, "W": 511,
-         "T": 511, "ST": 511, "C": 255, "SM": 8511, "SD": 8511}
-WORDS = {"D", "W", "SD", "T", "C", "ST"}
+         "T": 511, "ST": 511, "C": 255, "SM": 8511, "SD": 8511, "Z": 19}
+WORDS = {"D", "W", "SD", "T", "C", "ST", "Z"}
 MAX_STEPS = 2000
 MAX_DEPTH = 15
 MAX_LABEL = 4095
@@ -46,7 +47,7 @@ def check(L: Ladder) -> list[Problem]:
         return [Problem(-1, tr("ladder ยาวเกินไป ({0} คำสั่ง, สูงสุด {1})", len(L.instrs), MAX_STEPS))]
 
     depth, mps, prev_out, mcs = 0, [], True, []
-    last = -1
+    last, loops = -1, []
     for k, ins in enumerate(L.instrs):
         kd, op, args = L.kinds[k], ins.op, L.args[k]
         if op == "END":
@@ -65,6 +66,24 @@ def check(L: Ladder) -> list[Problem]:
                 bad(k, tr("operand ของ {0} ไม่ถูกต้อง", ins.text))
             depth, prev_out = 0, True
             mps.clear()
+            continue
+        if op in LOOPS:                                  # FOR n … NEXT (ไม่มีเงื่อนไข อยู่ต้น rung)
+            if not prev_out or mps:
+                bad(k, tr("{0} ต้องอยู่ต้น rung (วงจรก่อนหน้ายังไม่จบ)", ins.text))
+            if len(ins.args) != (op == "FOR"):
+                bad(k, tr("operand ของ {0} ไม่ถูกต้อง", ins.text))
+            elif op == "FOR":
+                a = args[0]
+                if a is None or isinstance(a, float) or isinstance(a, tuple) and a[0] not in WORDS:
+                    bad(k, tr("{0}: จำนวนรอบต้องเป็น K หรือ D", ins.text))
+                loops.append(k)
+                if len(loops) > 16:
+                    bad(k, tr("FOR ซ้อนเกิน {0} ชั้น", 16))
+            elif not loops:
+                bad(k, tr("NEXT ไม่มี FOR คู่กัน"))
+            else:
+                loops.pop()
+            depth, prev_out = 0, True
             continue
         if op in JUMPS | CALLS:
             if len(ins.args) != 1:
@@ -131,6 +150,12 @@ def check(L: Ladder) -> list[Problem]:
         bad(last, tr("rung สุดท้ายไม่มีคอยล์หรือคำสั่ง"))
     if mps:
         bad(last, tr("MPS ไม่มี MPP ปิด"))
+    for k in loops:
+        bad(k, tr("FOR ไม่มี NEXT ปิด"))
+    for k, idx in L.index.items():
+        for z in idx.values():
+            if int(z[1:]) > LIMIT["Z"]:
+                bad(k, tr("{0}: {1} เกินช่วงที่ใช้ได้", L.instrs[k].text, z))
     for lv in mcs:
         bad(last, tr("MC {0} ไม่มี MCR ปิด", lv))
     _flow(L, bad)
@@ -213,7 +238,11 @@ def _operands(L: Ladder, k: int, bad) -> None:
         if a is None:
             bad(k, tr("{0}: ไม่รู้จัก device {1}", ins.text, raw))
             return
-        if isinstance(a, int):
+        if isinstance(a, float):
+            if base_func(op)[0] not in ext.FLOAT_OPS and not (kd == "compare" and COMPARE.match(op).group(2)[0] == "E"):
+                bad(k, tr("{0}: ค่าทศนิยม {1} ใช้ได้กับคำสั่ง E+/E-/EMOV/LDE= เท่านั้น", ins.text, raw))
+                return
+        elif isinstance(a, int):
             if not -half <= a < half:
                 bad(k, tr("{0}: ค่า {1} เกิน 32 บิต", ins.text, raw) if wide else tr("{0}: ค่า {1} เกิน 16 บิต", ins.text, raw))
                 return

@@ -1,4 +1,4 @@
-"""สร้างคู่มือ PDF: วิธีตั้งค่า GX Simulator3 ให้เชื่อมต่อกับ PLC Trainer
+"""สร้างคู่มือ PDF: วิธีตั้งค่า GX Simulator3 ให้เชื่อมต่อกับ Logiq
 
   python tools/make_setup_pdf.py [--crop-from <โฟลเดอร์ภาพหน้าจอ>]
 
@@ -27,7 +27,7 @@ CROPS = {
     "07_simulator.png": ("s41.png", (1055, 460, 1277, 674)),
     "08_monitor.png": ("s42.png", (345, 135, 1110, 490)),
 }
-# 09_trainer.png = ภาพหน้าจอ PLC Trainer (ผังอุปกรณ์) ขณะต่อกับ GX จริง — คัดลอกมาทั้งภาพ ไม่ต้องตัด
+# 09_trainer.png = ภาพหน้าจอ Logiq (ผังอุปกรณ์) ขณะต่อกับ GX จริง — คัดลอกมาทั้งภาพ ไม่ต้องตัด
 
 
 def crop_from(src_dir: Path):
@@ -59,7 +59,7 @@ def build_html() -> str:
          <br><span class="small">(ถ้าไม่เห็น Navigation ให้ไปที่ View → Docking Window → Navigation)</span></li>
          <li>ในหัวข้อ <b>Own Node Settings</b> หาบรรทัด <b>Enable/Disable Online Change</b></li>
          <li>เปลี่ยนจาก "Disable All (SLMP)" เป็น <b>"Enable All (SLMP)"</b> แล้วกด <b>Apply</b> ที่มุมขวาล่าง</li></ol>
-         <div class="warn">⚠️ ถ้าไม่ตั้งค่านี้ PLC Trainer จะอ่านค่าได้ แต่กดปุ่ม X แล้วจะไม่มีผล</div>""",
+         <div class="warn">⚠️ ถ้าไม่ตั้งค่านี้ Logiq จะอ่านค่าได้ แต่กดปุ่ม X แล้วจะไม่มีผล</div>""",
          [("04_parameter.png", "100%")]),
         ("3", "Convert โปรแกรม",
          """<p>กด <b>F4</b> (Convert) ถ้ามีคำถามว่า <i>Rebuild All</i> ให้กด <b>Yes</b>
@@ -75,16 +75,36 @@ def build_html() -> str:
         ("5", "(แนะนำ) เปิด Monitor ladder",
          """<p>ดับเบิลคลิก <b>Program → Scan → MAIN → ProgPou → ProgramBody</b>
          แล้วคลิกในหน้า ladder หนึ่งครั้งก่อนกด <b>F3</b> (Start Monitoring)
-         จะเห็นหน้าสัมผัส คอยล์ และค่า T/C เปลี่ยนตามจริงไปพร้อมกับ PLC Trainer</p>""",
+         จะเห็นหน้าสัมผัส คอยล์ และค่า T/C เปลี่ยนตามจริงไปพร้อมกับ Logiq</p>""",
          [("08_monitor.png", "100%")]),
-        ("6", "เชื่อมต่อจาก PLC Trainer",
-         """<ol><li>เปิดไอคอน <b>PLC Trainer</b> บน Desktop</li>
+        ("6", "เชื่อมต่อจาก Logiq",
+         """<ol><li>เปิดไอคอน <b>Logiq</b> บน Desktop</li>
          <li>ที่แถบบน ช่อง PLC เลือก <b>GX Simulator3 (SLMP)</b> · ตั้ง Host <code>127.0.0.1</code>, Port <code>5511</code> ที่ปุ่ม ⚙</li>
          <li>กด <b>เชื่อมต่อ</b> ไฟ <b>ONLINE</b> ที่มุมขวาล่างต้องเป็นสีเขียว</li>
          <li>โปรแกรมเปิดเป็นหน้าเปล่า: กด <b>เปิด</b> เลือก <code>default.plcpanel</code> แล้วที่แท็บผังอุปกรณ์ คลิกปุ่ม <b>Start (X0)</b> แล้วดูว่าหลอด Y0 ทั้งในโปรแกรมและใน GX Works3 ติดตามกัน</li>
          <li>ถ้าจะจัดผังเอง กด <b>✎ แก้ไขผัง</b> แล้วลากอุปกรณ์จากแผงอุปกรณ์มาวาง จากนั้นตั้ง Address ในแผงคุณสมบัติ ให้ตรงกับ ladder ของคุณ</li></ol>
          <div class="note">💡 iQ-R ใช้เลข X/Y ฐาน 16 ดังนั้นปุ่มที่ต่อกับ X8–XF ใช้ได้ (ช่อง Address จะเตือนถ้าพิมพ์เลขที่ไม่มีจริง)</div>""",
          [("09_trainer.png", "100%")]),
+        ("7", "PLC รุ่นอื่น: FX5U · FX3U · Q · GX Simulator2",
+         """<p>ที่ปุ่ม ⚙ เลือก <b>รุ่น PLC</b> แล้วโปรแกรมจะตั้ง frame / พอร์ต / เลขฐาน X/Y ให้ (เลขฐาน X/Y มีผลหลังเปิดโปรแกรมใหม่)</p>
+         <table>
+           <tr><th>รุ่น</th><th>เลือกใน Logiq</th><th>ตั้งค่าฝั่ง PLC</th></tr>
+           <tr><td>FX5U ตัวจริง (Ethernet ในตัว)</td><td>PLC = GX Simulator3 (SLMP) · รุ่น = FX5U · Host = IP ของ PLC</td>
+               <td>GX Works3: Module Parameter → Ethernet Port → External Device Configuration เพิ่ม <b>SLMP Connection Module</b>
+                   (TCP, binary, พอร์ต 5562) แล้ว Write to PLC และรีเซ็ต PLC</td></tr>
+           <tr><td>Q series (QnU Ethernet / QJ71E71)</td><td>รุ่น = Q · พอร์ต 5000</td>
+               <td>GX Works2: Built-in Ethernet Port Setting → Open Setting เพิ่ม MC Protocol (TCP) และเปิด
+                   <b>Enable online change (FTP, MC Protocol)</b></td></tr>
+           <tr><td>FX3U-ENET / FX3U-ENET-ADP / FX3GE</td><td>รุ่น = FX3U (MC 1E) · พอร์ต 5551</td>
+               <td>FX Configurator-EN หรือ GX Works2: ตั้ง Open Setting เป็น <b>MC Protocol</b>, TCP, binary และอนุญาตเขียนตอน RUN</td></tr>
+           <tr><td>GX Simulator2 / โปรเจกต์ FX5 ใน GX Simulator3</td><td>PLC = <b>MX Component (GX Simulator2 / FX5)</b></td>
+               <td>ติดตั้ง MX Component + <code>pip install pywin32</code> · ตั้ง Logical Station Number = 1 ใน Communication Setup Utility
+                   (ปลายทาง = GX Simulator) แล้วเปิด Simulation ก่อนกดเชื่อมต่อ</td></tr>
+         </table>
+         <div class="note">💡 ladder จาก GX Works2: Export เป็น CSV แล้วกด <b>นำเข้า CSV</b> ในแท็บ Ladder — คำสั่ง FX3 (ADD, M8000, T200…) แปลงเป็นแบบ FX5 ให้
+         · ส่งกลับใช้ปุ่ม <b>→ GX Works2</b> (เลือก FX3U หรือ Q) โปรแกรมจะบอกคำสั่งที่รุ่นนั้นไม่มี</div>
+         <div class="warn">⚠ รุ่นในขั้นนี้ทดสอบกับตัวจำลองโปรโตคอลในเครื่องแล้ว แต่ยังไม่ได้ทดสอบกับฮาร์ดแวร์จริง — ถ้าเชื่อมต่อไม่ได้ ให้ตรวจ IP/พอร์ต/ไฟร์วอลล์ก่อน</div>""",
+         []),
     ]
 
     body = []
@@ -116,7 +136,7 @@ def build_html() -> str:
     </section>"""
 
     return f"""<!doctype html><html lang="th"><head><meta charset="utf-8">
-<title>คู่มือตั้งค่า GX Simulator3 สำหรับ PLC Trainer</title>
+<title>คู่มือตั้งค่า GX Simulator3 สำหรับ Logiq</title>
 <style>
 @page {{ size: A4; margin: 14mm 14mm 16mm; }}
 body {{ font-family: "Leelawadee UI", "Tahoma", sans-serif; font-size: 11.5pt; color: #1d2430; line-height: 1.55; }}
@@ -143,8 +163,8 @@ th, td {{ border: 1px solid #c4ccd6; padding: 5px 8px; vertical-align: top; text
 th {{ background: #212830; color: #fff; }}
 </style></head><body>
 <header><h1>คู่มือตั้งค่า GX Simulator3</h1>
-<p>สำหรับเชื่อมต่อกับโปรแกรม PLC Trainer ผ่าน SLMP · ทดสอบกับ GX Works3 เวอร์ชัน 1.110Q</p></header>
-<div class="req"><b>สิ่งที่ต้องมี:</b> GX Works3 (มี GX Simulator3 ติดมาด้วย) · โปรแกรม PLC Trainer
+<p>สำหรับเชื่อมต่อกับโปรแกรม Logiq ผ่าน SLMP · ทดสอบกับ GX Works3 เวอร์ชัน 1.110Q</p></header>
+<div class="req"><b>สิ่งที่ต้องมี:</b> GX Works3 (มี GX Simulator3 ติดมาด้วย) · โปรแกรม Logiq
 · โปรเจกต์ ladder ตัวอย่าง <code>gx_projects\\test_r04.gx3</code> (ตั้งค่าตามคู่มือนี้ไว้แล้ว สามารถเปิดแล้วข้ามไปขั้นที่ 4 ได้เลย)</div>
 {''.join(body)}
 {trouble}

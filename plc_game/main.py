@@ -57,8 +57,6 @@ def main(argv=None) -> int:
     from .ui import state, theme
     from .ui.main_window import MainWindow
 
-    paths.seed_user_dir()          # .exe ครั้งแรก: คัดลอกผังตัวอย่าง/ด่านไป %APPDATA%\PLCTrainer
-    updated, kept = paths.update_user_files()     # เปลี่ยนเวอร์ชัน: ด่านที่ผู้ใช้ไม่เคยแก้ → ของใหม่
     from . import i18n
     i18n.apply_qt_locale()         # เลขอารบิกเสมอ (Windows ที่ตั้งตัวเลขไทยจะแสดง ๕๕๑๑)
     app = QApplication(sys.argv if argv is None else ["plc_game"])
@@ -68,13 +66,27 @@ def main(argv=None) -> int:
     if icon.exists():
         from PySide6.QtGui import QIcon
         app.setWindowIcon(QIcon(str(icon)))
+    splash = None
+    if not args.selftest:
+        from .ui.splash import Splash
+        splash = Splash()
+        splash.show()
+        splash.step(tr("เตรียมไฟล์ผัง/ด่าน…"), 0.15)
+    paths.seed_user_dir()          # .exe ครั้งแรก: คัดลอกผังตัวอย่าง/ด่านไป %APPDATA%\Logiq
+    updated, kept = paths.update_user_files()     # เปลี่ยนเวอร์ชัน: ด่านที่ผู้ใช้ไม่เคยแก้ → ของใหม่
+    if splash:
+        splash.step(tr("โหลดอุปกรณ์และด่าน…"), 0.45)
     win = MainWindow(cfg)
+    if splash:
+        splash.step(tr("พร้อมแล้ว"), 1.0)
     area = app.primaryScreen().availableGeometry()
     win.resize(min(1500, area.width() - 40), min(900, area.height() - 60))
     if area.width() < 1600:          # จอเล็ก/ตั้ง scale สูง → เต็มจอเลย ไม่ให้ขอบล้น
         win.showMaximized()
     else:
         win.show()
+    if splash:
+        splash.finish(win)
     if updated:
         win.log(tr("✔ อัปเดตด่าน/ผังเป็นรุ่นใหม่ {0} ไฟล์", len(updated)))
     if kept:
@@ -91,8 +103,10 @@ def main(argv=None) -> int:
         win.connect_plc()
     elif not state.load().get("tutorial_done") and not win.exam:
         QTimer.singleShot(400, win.start_tutorial)     # เปิดโปรแกรมครั้งแรก → บทเรียนนำทาง (แทนหน้าเริ่มต้น)
-    elif state.load().get("quickstart", False):
-        QTimer.singleShot(0, win.show_quickstart)     # หน้าเริ่มต้น (ปิดได้ด้วย checkbox ในหน้านั้น)
+    elif state.load().get("quickstart", True):
+        QTimer.singleShot(0, win.show_quickstart)     # หน้าแรก (ปิดได้ด้วย checkbox ในหน้านั้น)
+    if not (args.selftest or args.demo):
+        QTimer.singleShot(5000, win.auto_check_update)   # เช็กเวอร์ชันใหม่วันละครั้ง (ปิดได้: auto_update_check: false)
     return app.exec()
 
 

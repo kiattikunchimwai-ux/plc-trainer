@@ -7,6 +7,7 @@ from PySide6.QtCore import QMimeData, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QDrag, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QGraphicsScene, QLabel, QLineEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 
+from ...panel import kits
 from ...panel.catalog import CATALOG, CATEGORIES
 from ...panel.model import DeviceSpec
 from .. import state, theme
@@ -47,6 +48,7 @@ def device_icon(kind: str) -> QIcon:
 
 RECENT_MAX = 6
 RECENT = "__recent__"
+KITS = "__kits__"         # กลุ่มอุปกรณ์สำเร็จ (data = "kit:<key>")
 
 
 def tooltip_for(info) -> str:
@@ -108,7 +110,7 @@ class LibraryPanel(QWidget):
         ui = state.load()
         collapsed = set(ui.get("palette_collapsed", []))
         self.recent: list[str] = [k for k in ui.get("recent_kinds", []) if k in CATALOG][:RECENT_MAX]
-        for cat, title in [(RECENT, tr("★ ใช้ล่าสุด"))] + list(CATEGORIES):
+        for cat, title in [(RECENT, tr("★ ใช้ล่าสุด")), (KITS, tr("🧰 ชุดสำเร็จ (วางทีเดียวทั้งชุด)"))] + list(CATEGORIES):
             top = QTreeWidgetItem([title])
             top.setFlags(Qt.ItemIsEnabled)
             top.setData(0, Qt.UserRole + 1, cat)
@@ -117,7 +119,10 @@ class LibraryPanel(QWidget):
             top.setFont(0, f)
             self.tree.addTopLevelItem(top)
             self.cats[cat] = top
-            if cat != RECENT:
+            if cat == KITS:
+                for kit in kits.KITS.values():
+                    top.addChild(self._kit_child(kit))
+            elif cat != RECENT:
                 for info in CATALOG.values():
                     if info.category == cat:
                         top.addChild(self._child(info.kind))
@@ -137,6 +142,16 @@ class LibraryPanel(QWidget):
         ch.setToolTip(0, tooltip_for(info))
         return ch
 
+    def _kit_child(self, kit) -> QTreeWidgetItem:
+        ch = QTreeWidgetItem([kit.name])
+        ch.setData(0, Qt.UserRole, "kit:" + kit.key)
+        kinds = [s.kind for s in kit.build()]
+        main = next((k for k in ("motor", "motor_rev", "cylinder", "logic_valve", "lamp") if k in kinds), kinds[0])
+        ch.setIcon(0, self._icons[main])
+        ch.setToolTip(0, f"<b>{kit.name}</b><br>{kit.desc}<br><span style='color:{theme.TEXT_DIM}'>"
+                         + tr("{0} ชิ้น · address เลื่อนไปเลขที่ว่างให้เอง", len(kinds)) + "</span>")
+        return ch
+
     def _fill_recent(self):
         top = self.cats[RECENT]
         top.takeChildren()
@@ -145,6 +160,8 @@ class LibraryPanel(QWidget):
         top.setHidden(not self.recent)
 
     def remember(self, kind: str):
+        if kind.startswith("kit:"):
+            return
         self.recent = [kind] + [k for k in self.recent if k != kind]
         self.recent = self.recent[:RECENT_MAX]
         self._fill_recent()
@@ -158,7 +175,9 @@ class LibraryPanel(QWidget):
             shown = 0
             for i in range(top.childCount()):
                 ch = top.child(i)
-                ok = all(w in search_text(CATALOG[ch.data(0, Qt.UserRole)]) for w in words)
+                key = ch.data(0, Qt.UserRole)
+                txt = kits.search_text(kits.KITS[key[4:]]) if key.startswith("kit:") else search_text(CATALOG[key])
+                ok = all(w in txt for w in words)
                 ch.setHidden(not ok)
                 shown += ok
             top.setHidden(shown == 0 or (cat == RECENT and bool(words)))
@@ -172,7 +191,7 @@ class LibraryPanel(QWidget):
     def visible_kinds(self) -> list[str]:
         out = []
         for cat, top in self.cats.items():
-            if top.isHidden() or cat == RECENT:
+            if top.isHidden() or cat in (RECENT, KITS):
                 continue
             out += [top.child(i).data(0, Qt.UserRole) for i in range(top.childCount()) if not top.child(i).isHidden()]
         return out

@@ -1,0 +1,85 @@
+id: 15_greenhouse
+order: 15
+title: "ด่าน 15: โรงเรือนอัจฉริยะ (IoT)"
+title_en: "Level 15: Smart greenhouse (IoT)"
+panel: 15_greenhouse.plcpanel
+desc: |
+  เซนเซอร์ไร้สายส่งอุณหภูมิ ×10 เข้า D60 (285 = 28.5 °C) และบิตเชื่อมต่อ X20
+  เปิด Auto (X0) → พัดลม (Y20 สั่งโหนด ESP32) เปิดเมื่อ D60 ≥ 300 และปิดเมื่อ D60 ≤ 280
+  ระหว่าง 280–300 คงสถานะเดิม (Hysteresis)
+  สัญญาณเซนเซอร์หลุด (X20 = 0) → ไฟเตือน Y1 ติด และเปิดพัดลมไว้ก่อนเพื่อความปลอดภัยของพืช
+  ปิด Auto → พัดลมดับ
+desc_en: |
+  A wireless sensor sends temperature ×10 to D60 (285 = 28.5 °C) and a connected bit X20
+  Auto on (X0) → fan (Y20 drives the ESP32 node) on when D60 ≥ 300 and off when D60 ≤ 280
+  Between 280–300 keep the previous state (hysteresis)
+  Sensor link lost (X20 = 0) → warning lamp Y1 on, and run the fan to keep the plants safe
+  Auto off → fan off
+idle: {X0: 0, X20: 1}
+settle: 1.0
+cases:
+  - name: คุมพัดลมตามอุณหภูมิ
+    name_en: "Fan follows temperature"
+    steps:
+      - word D60 250
+      - set X0 1
+      - do: hold Y20 = 0 for 1
+        msg: 25.0 °C ยังไม่ร้อน → พัดลมดับ
+        msg_en: "25.0 °C is not hot → fan off"
+      - word D60 305
+      - do: expect Y20 = 1 within 0.5
+        msg: 30.5 °C → เปิดพัดลม
+        msg_en: "30.5 °C → fan on"
+        hint: "เทียบค่า D60 กับ K300 (ค่าเป็น ×10) เช่น [>= D60 K300]"
+        hint_en: "Compare D60 with K300 (the value is ×10), e.g. [>= D60 K300]"
+      - word D60 290
+      - do: hold Y20 = 1 for 1.5
+        msg: ลดลงเหลือ 29.0 °C ยังไม่ถึง 28.0 → พัดลมเปิดค้าง
+        msg_en: "Down to 29.0 °C, not yet 28.0 → fan stays on"
+        hint: Hysteresis ใช้ 2 ค่า — SET Y20 ที่ ≥ 300 และ RST Y20 ที่ ≤ 280
+        hint_en: "Hysteresis uses 2 thresholds — SET Y20 at ≥ 300 and RST Y20 at ≤ 280"
+      - word D60 275
+      - do: expect Y20 = 0 within 0.5
+        msg: 27.5 °C → ปิดพัดลม
+        msg_en: "27.5 °C → fan off"
+      - word D60 290
+      - do: hold Y20 = 0 for 1.5
+        msg: ขึ้นเป็น 29.0 °C ยังไม่ถึง 30.0 → พัดลมดับค้าง
+        msg_en: "Up to 29.0 °C, not yet 30.0 → fan stays off"
+  - name: สัญญาณเซนเซอร์หลุด
+    name_en: "Sensor link lost"
+    steps:
+      - word D60 250
+      - set X0 1
+      - wait 0.5
+      - set X20 0
+      - do: expect Y1 = 1 within 0.5
+        msg: สัญญาณหลุด (X20 = 0) → ไฟเตือน Y1 ติด
+        msg_en: "Link lost (X20 = 0) → warning lamp Y1 on"
+        hint: ค่าใน D60 ค้างค่าเก่าเมื่อสัญญาณหลุด — ต้องดูบิต X20 ก่อนเชื่อค่า
+        hint_en: "D60 keeps its old value when the link drops — check X20 before trusting it"
+      - do: expect Y20 = 1 within 0.5
+        msg: สัญญาณหลุด → เปิดพัดลมไว้ก่อน (fail-safe)
+        msg_en: "Link lost → run the fan (fail-safe)"
+      - set X20 1
+      - do: expect Y1 = 0 within 0.5
+        msg: สัญญาณกลับมา → ไฟเตือนดับ
+        msg_en: "Link back → warning lamp off"
+      - do: expect Y20 = 0 within 0.5
+        msg: สัญญาณกลับมาและ 25.0 °C → พัดลมดับ
+        msg_en: "Link back at 25.0 °C → fan off"
+  - name: ปิด Auto
+    name_en: "Auto off"
+    steps:
+      - word D60 310
+      - set X0 1
+      - do: expect Y20 = 1 within 0.5
+        msg: 31.0 °C → พัดลมทำงาน
+        msg_en: "31.0 °C → fan on"
+      - set X0 0
+      - do: expect Y20 = 0 within 0.5
+        msg: ปิด Auto → พัดลมดับทันที
+        msg_en: "Auto off → fan off immediately"
+      - do: hold Y20 = 0 for 1
+        msg: พัดลมต้องดับค้าง
+        msg_en: "The fan must stay off"

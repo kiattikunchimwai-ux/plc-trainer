@@ -127,7 +127,21 @@ def test_quickstart_dialog(app, tmp_path, monkeypatch):
     assert not dlg.cards["sorting.plcpanel"].icon().isNull()
     dlg.cards["sorting.plcpanel"].click()
     assert dlg.path.name == "sorting.plcpanel" and dlg.backend == "mock" and dlg.action == "open"
-    dlg.cb_show.setChecked(True)
-    assert state.load()["quickstart"] is True
+    assert dlg.cb_show.isChecked()                       # หน้าแรกแสดงเป็นค่าเริ่มต้น
     dlg.cb_show.setChecked(False)
     assert state.load()["quickstart"] is False
+    dlg.cb_show.setChecked(True)
+    assert state.load()["quickstart"] is True
+    assert {"action:levels", "action:ladder", "action:create", "action:wiring"} <= set(dlg.cards)
+    dlg.cards["action:ladder"].click()
+    assert dlg.action == "ladder"
+
+
+def test_splash_draws():
+    from plc_game.ui.splash import Splash, splash_pixmap
+    pm = splash_pixmap("x", 0.5)
+    assert not pm.isNull() and pm.width() > 300
+    s = Splash()
+    s.step("y", 0.8)
+    assert s.pct == 0.8
+    s.close()

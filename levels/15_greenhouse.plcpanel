@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "name": "ด่าน 15: โรงเรือนอัจฉริยะ (IoT)",
+  "devices": [
+    {
+      "kind": "selector",
+      "x": 0,
+      "y": 0,
+      "props": {
+        "label": "Auto",
+        "address": "X0",
+        "contact": "NO",
+        "key": "1"
+      },
+      "id": "be542bc8"
+    },
+    {
+      "kind": "iot_sensor",
+      "x": 180,
+      "y": 20,
+      "props": {
+        "label": "TH1",
+        "address": "D60",
+        "addr_hum": "D61",
+        "addr_link": "X20",
+        "base_c": 25.0,
+        "swing_c": 0.0,
+        "interval_s": 1.0,
+        "hum_pct": 70
+      },
+      "id": "27089eab"
+    },
+    {
+      "kind": "iot_node",
+      "x": 340,
+      "y": 20,
+      "props": {
+        "label": "พัดลม",
+        "address": "Y20",
+        "addr_fb": "X21",
+        "addr_btn": "X22",
+        "addr_link": "X23",
+        "latency_ms": 150
+      },
+      "id": "a3c22c40"
+    },
+    {
+      "kind": "gauge",
+      "x": 180,
+      "y": 160,
+      "props": {
+        "label": "อุณหภูมิ ×10 (D60)",
+        "address": "D60",
+        "style": "needle",
+        "min": 150,
+        "max": 400,
+        "unit": ""
+      },
+      "id": "7fa3646f"
+    },
+    {
+      "kind": "lamp",
+      "x": 0,
+      "y": 150,
+      "props": {
+        "label": "สัญญาณหลุด",
+        "address": "Y1",
+        "color": "red"
+      },
+      "id": "f1bddb70"
+    },
+    {
+      "kind": "lamp",
+      "x": 0,
+      "y": 290,
+      "props": {
+        "label": "พัดลมทำงาน",
+        "address": "Y20",
+        "color": "green"
+      },
+      "id": "5b692820"
+    },
+    {
+      "kind": "note",
+      "x": 760,
+      "y": 20,
+      "props": {
+        "label": "",
+        "text": "โจทย์: โรงเรือนอัจฉริยะ — เซนเซอร์ไร้สายส่งอุณหภูมิ ×10 เข้า D60 (285 = 28.5 °C)\nเปิด Auto (X0) → พัดลม Y20 เปิดเมื่อ D60 ≥ 300 และปิดเมื่อ D60 ≤ 280 (Hysteresis)\nสัญญาณหลุด (X20 = 0) → ไฟเตือน Y1 ติด + เปิดพัดลมไว้ก่อน (fail-safe)\nปิด Auto → พัดลมดับ\n\nX0 Auto · X20 เซนเซอร์เชื่อมต่อ · D60 อุณหภูมิ ×10 · Y1 เตือน · Y20 พัดลม (ESP32)\nคลิกเซนเซอร์ = อุ่นด้วยมือ · ใส่ Fault \"สัญญาณหลุด\" เพื่อลองกรณีหลุด",
+        "size": 9,
+        "width": 360,
+        "color": "yellow"
+      },
+      "id": "00952997"
+    }
+  ]
+}

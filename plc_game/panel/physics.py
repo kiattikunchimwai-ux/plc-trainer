@@ -31,6 +31,45 @@ def motor_current(fla: float, powered: bool, speed_k: float, load_pct: float, st
     return run
 
 
+# ---------------- ลัดวงจร ----------------
+SHORT_MULT = 20.0          # กระแสลัดวงจรเฟสชนเฟส ≈ 20×FLA (จำกัดด้วยอิมพีแดนซ์สาย/หม้อแปลง — ค่าสอน)
+
+
+def short_current(fla: float) -> float:
+    """กระแสลัดวงจร (A) ของวงจรมอเตอร์ที่มี FLA นี้ — ไม่รู้ FLA = 0 (ผู้เรียกใช้ค่าตั้งของอุปกรณ์ป้องกันแทน)."""
+    return max(fla, 0.0) * SHORT_MULT
+
+
+# ---------------- เบรกเกอร์ / ฟิวส์ ----------------
+# ทริปแม่เหล็ก (ทันที) ที่กี่เท่าของ In · MPCB มอเตอร์ = 13×In · MCCB/MCB ตาม curve B/C/D
+BREAKER_MAG = {"B": 5.0, "C": 10.0, "D": 20.0, "MPCB": 13.0}
+FUSE_INSTANT = 10.0        # ฟิวส์ขาดเกือบทันทีที่ ≥10×In
+FUSE_THETA = 1.6 ** 2      # ฟิวส์ gG ไม่ขาดต่ำกว่า ~1.6×In (ขาดในที่สุดเมื่อเกิน)
+FUSE_TAU = 6.0             # ฟิวส์ร้อนเร็วกว่าไบเมทัลมาก
+
+
+def breaker_mag_mult(kind: str, curve: str = "C") -> float:
+    if kind == "mpcb":
+        return BREAKER_MAG["MPCB"]
+    if kind == "fuse":
+        return FUSE_INSTANT
+    return BREAKER_MAG.get(str(curve).upper(), BREAKER_MAG["C"])
+
+
+def breaker_step(theta: float, current: float, rating: float, kind: str = "mpcb", curve: str = "C",
+                 dt: float = 0.05) -> tuple[float, str]:
+    """1 ก้าวเวลา: คืน (ความร้อนใหม่, เหตุทริป) — เหตุ "" = ยังไม่ทริป · "short" = แม่เหล็กตัดทันที ·
+    "overload" = ร้อนเกิน (I²t) · kind: mpcb (Class 10) / mccb (ช้ากว่า Class 20) / fuse (ขาด เปลี่ยนใหม่)."""
+    if rating <= 0:
+        return theta, ""
+    if current >= rating * breaker_mag_mult(kind, curve):
+        return theta, "short"                     # แม่เหล็กตัด ไม่ได้ร้อน → รีเซ็ตได้ทันที
+    tau = FUSE_TAU if kind == "fuse" else ol_tau(20 if kind == "mccb" else 10)
+    theta = ol_heat_step(theta, current, rating, tau, dt)
+    limit = FUSE_THETA if kind == "fuse" else OL_TRIP_THETA
+    return theta, ("overload" if theta >= limit else "")
+
+
 # ---------------- สตาร์-เดลต้า ----------------
 YD_STAR_SPEED = 0.9        # ต่อสตาร์ แรงบิด 1/3 → ไต่ได้ราว 90% ของรอบ
 YD_SAFE_SWITCH = 0.7       # เข้าเดลต้าตอนรอบต่ำกว่านี้ = สลับเร็วเกิน (กระแสกระชาก)
@@ -50,8 +89,11 @@ def yd_target(mode: str) -> float:
 
 
 def yd_current(fla: float, mode: str, speed_k: float, load_pct: float, jammed: bool = False) -> float:
-    """กระแสสาย (A): สตาร์ = กระแสสตาร์ท ~2×FLA (1/3 ของ DOL) · เดลต้าตอนรอบต่ำ = ~6×FLA."""
-    if fla <= 0 or mode in ("off", "open", "short"):
+    """กระแสสาย (A): สตาร์ = กระแสสตาร์ท ~2×FLA (1/3 ของ DOL) · เดลต้าตอนรอบต่ำ = ~6×FLA ·
+    short (KM2+KM3 พร้อมกัน = เฟสชนเฟส) = กระแสลัดวงจร."""
+    if mode == "short":
+        return short_current(fla)
+    if fla <= 0 or mode in ("off", "open"):
         return 0.0
     run = fla * (0.3 + 0.7 * max(load_pct, 0) / 100.0)
     if mode == "star":
@@ -187,3 +229,41 @@ def ssr_heat_step(temp: float, amb: float, current_a: float, duty: float, heatsi
     """อุณหภูมิตัว SSR: เข้าหา amb + P×Rth แบบ first-order (P = Vdrop × I × duty)."""
     target = amb + SSR_VDROP * max(current_a, 0.0) * max(0.0, min(duty, 1.0)) * SSR_RTH.get(heatsink, 1.0)
     return target + (temp - target) * math.exp(-dt / SSR_TAU_S)
+
+
+# ---------- IoT ----------
+def iot_temp(t: float, base: float, swing: float, period: float) -> float:
+    """อุณหภูมิแกว่งแบบไซน์รอบค่าเฉลี่ย (กลางวัน/กลางคืนย่อ) — ไม่สุ่ม เทสต์ซ้ำได้."""
+    return base + swing * math.sin(2 * math.pi * t / max(period, 1e-3))
+
+
+def iot_humidity(base_pct: float, delta_c: float) -> float:
+    """อากาศร้อนขึ้น ความชื้นสัมพัทธ์ลดลง (~3 %RH ต่อ °C) จำกัด 5–100 %."""
+    return max(5.0, min(100.0, base_pct - 3.0 * delta_c))
+
+
+def tacho_filter(shown: float, actual: float, dt: float, filter_ms: float) -> float:
+    """ค่าที่มิเตอร์แสดง: กรองแบบหน่วงลำดับหนึ่ง (เวลาเฉลี่ย filter_ms) — 0 = ตามทันที."""
+    if filter_ms <= 0:
+        return actual
+    k = min(1.0, dt / (filter_ms / 1000.0))
+    return shown + (actual - shown) * k
+
+
+def speed_alarm(rpm: float, low: float, high: float, run_s: float, start_delay_s: float) -> tuple[bool, bool]:
+    """(รอบต่ำ, รอบเกิน) แบบรีเลย์เฝ้ารอบ: รอบต่ำเตือนเฉพาะเมื่อมอเตอร์ได้ไฟนานเกินเวลาหน่วงตอนสตาร์ท
+    (run_s < 0 = มอเตอร์ไม่ได้ไฟ → ไม่เตือนรอบต่ำ) · low/high = 0 = ไม่ใช้."""
+    under = low > 0 and run_s >= start_delay_s and rpm < low
+    over = high > 0 and rpm > high
+    return under, over
+
+
+def shaft_encoder_hz(rpm: float, ppr: float) -> float:
+    """เอนโค้ดเดอร์ติดเพลา: ความถี่พัลส์ = รอบ/นาที ÷ 60 × PPR."""
+    return max(0.0, rpm) / 60.0 * max(0.0, ppr)
+
+
+def wrap_counter(v: int) -> int:
+    """ตัวนับเร็ว 32 บิตแบบมีเครื่องหมาย (ล้นแล้ววน) — ค่า D ที่ส่งเข้า PLC."""
+    return (int(v) + 2**31) % 2**32 - 2**31
+

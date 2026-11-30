@@ -59,33 +59,69 @@ def _sensor_dot(p, x, y, on, name=""):
 
 # ======================= Encoder =======================
 class EncoderItem(InputItem):
-    """ส่งพัลส์ตามการหมุนของมอเตอร์ที่ผูกไว้ · คลิก = ส่งพัลส์เอง 1 ครั้ง."""
+    """ส่งพัลส์ตามการหมุน: ติดเพลามอเตอร์ (link_motor) / ล้อวัดแตะสายพาน (link_conv) / ตั้ง Hz เอง
+    · High-speed counter → D (addr_count) นับครบทุกพัลส์ หมุนกลับ = นับลง (เฟส A/B) · คลิก = ส่งพัลส์เอง 1 ครั้ง."""
+    FAULTS = {**base.INPUT_FAULTS, "phase_b": tr("สายเฟส B ขาด (นับขึ้นอย่างเดียว ไม่รู้ทิศ)")}
 
     def __init__(self, spec):
         super().__init__(spec)
         self.motor_on = False
         self.phase = 0.0
         self.count = 0
+        self.hsc = 0              # ค่าใน High-speed counter (นับขึ้น/ลงตามทิศ)
+        self._dir = 1
 
     def _conv(self):
         return self.linked("link_conv") if self.fnum("ppr") > 0 else None
 
+    def _motor(self):
+        return self.linked("link_motor") if self.fnum("ppr") > 0 else None
+
+    def _shaft_rpm(self) -> float:
+        from .items_ext3 import signed_rpm
+        return signed_rpm(self._motor())[0]
+
     @property
     def hz(self) -> float:
+        if self._motor() is not None:   # ติดเพลามอเตอร์: รอบ/นาที ÷ 60 × PPR
+            return physics.shaft_encoder_hz(abs(self._shaft_rpm()), self.fnum("ppr"))
         conv = self._conv()
         if conv is not None:        # โหมดสเปก: ความเร็วสายพานจริง ÷ เส้นรอบวงล้อ × PPR
             return physics.encoder_hz(conv.speed, self.fnum("wheel_mm", 50), self.fnum("ppr"))
         return max(0.5, min(float(self.prop("pulse_hz", 4) or 4), 10.0))
 
+    def direction(self) -> int:
+        if self._motor() is not None:
+            return -1 if self._shaft_rpm() < 0 else 1
+        return 1
+
     def running(self) -> bool:
+        if self._motor() is not None:
+            return abs(self._shaft_rpm()) > 0.05
         conv = self._conv()
         if conv is not None:
             return conv.on and conv.fault != "jammed"
         return self.motor_on
 
+    def input_signals(self):
+        out = list(super().input_signals())
+        a = self.addr_of("addr_count")
+        if a:
+            out.append((a, self.hsc, True))
+        return out
+
+    def _count(self, n: int):
+        if not n:
+            return
+        d = 1 if self.fault == "phase_b" else self._dir
+        self.hsc = physics.wrap_counter(self.hsc + n * d)
+        _emit_word(self, "addr_count", self.hsc)
+
     def state_text(self):
         run = tr("หมุน") if self.running() else tr("หยุด")
         s = tr("{0} · {1:.1f} Hz · พัลส์ {2} · ส่ง {3} · PLC เห็น {4}", run, self.hz, self.count, self.signal(), self.plc_seen)
+        if self.addr_of("addr_count"):
+            s += tr(" · ตัวนับเร็ว {0}", self.hsc)
         if self.running() and self.hz > physics.max_readable_hz():
             s += tr(" · ⚠ เร็วเกิน {0:.0f} Hz — PLC อ่านไม่ทัน (รอบอ่าน 50 ms) ต้องใช้ High-speed counter", physics.max_readable_hz())
         return s
@@ -98,20 +134,27 @@ class EncoderItem(InputItem):
         super().tick(dt)
         if not self.running():
             return
+        self._dir = self.direction()
         old = self.phase
         self.phase += dt * self.hz
-        self.count += math.ceil(self.phase) - math.ceil(old)      # จำนวนพัลส์จริง (แม้ PLC อ่านไม่ทัน)
+        n = math.ceil(self.phase) - math.ceil(old)
+        self.count += n                                            # จำนวนพัลส์จริง (แม้ PLC อ่านไม่ทัน)
+        self._count(n)
         self.set_actuated((self.phase % 1.0) < 0.5)
         self.update()
 
     def on_press(self, pos):
         self.count += 1
+        self._count(1)
         self.set_actuated(True)
 
     def on_release(self, pos):
         self.set_actuated(False)
 
     def paint_body(self, p):
+        from . import skins
+        if skins.paint_encoder(self, p):
+            return
         r = self.body_rect()
         _box(p, r, 8)
         p.save()
@@ -149,15 +192,21 @@ class MotorRevItem(base.MotorSim, DeviceItem):
     def short(self) -> bool:
         return self.fwd and self.rev
 
+    def is_shorted(self) -> bool:
+        return self.short and not self.cut
+
     def boundingRect(self):
         return super().boundingRect().adjusted(0, -14, 0, 0)
 
     def state_text(self):
         if self.short:
-            return tr("⚠ ลัดวงจร! สั่ง FWD และ REV พร้อมกัน")
+            s = tr("⚠ ลัดวงจร! สั่ง FWD และ REV พร้อมกัน")
+            if self.cut:
+                return s + self.cut_text()
+            return s + (tr(" · กระแส {0:.0f} A — ต้องมีเบรกเกอร์/ฟิวส์ตัด", self.current_a) if self.current_a else "")
         s = tr("หมุนหน้า (FWD)") if self.fwd else tr("หมุนกลับ (REV)") if self.rev else tr("หยุด")
         t = self.motor_text()
-        return s + (f" · {t}" if t else "")
+        return s + (f" · {t}" if t else "") + self.cut_text()
 
     def apply_snapshot(self, snap):
         v = (_bit(snap, self.addr_of("address")), _bit(snap, self.addr_of("addr_rev")))
@@ -166,8 +215,12 @@ class MotorRevItem(base.MotorSim, DeviceItem):
             self.update()
 
     def tick(self, dt):
-        direction = 0 if self.short else 1 if self.fwd else -1 if self.rev else 0
+        cut = self.check_power()
+        direction = 0 if (self.short or cut) else 1 if self.fwd else -1 if self.rev else 0
         self.motor_step(dt, direction)
+        if self.is_shorted():                       # เฟสชนเฟส: กระแสลัดวงจรไหลจนกว่าจะมีตัวตัด
+            fla = self.fnum("fla")
+            self.current_a = physics.short_current(fla) if fla > 0 else 0.0
         if self.short:
             self.blink += dt
             self.update()
@@ -178,7 +231,7 @@ class MotorRevItem(base.MotorSim, DeviceItem):
     def paint_body(self, p):
         r = self.body_rect()
         bad = self.short and int(self.blink * 4) % 2 == 0
-        col = QColor("#FF5A5A") if self.short else ON_Y if (self.fwd or self.rev) else None
+        col = QColor("#FF5A5A") if (self.short or self.cut) else ON_Y if (self.fwd or self.rev) else None
         pk.motor_end(p, r, self.angle, self.speed != 0, ring=col, alarm=bad)
         self.paint_meter(p)
         p.setFont(QFont("Segoe UI", 7, QFont.Bold))
@@ -186,13 +239,16 @@ class MotorRevItem(base.MotorSim, DeviceItem):
             p.setPen(ON_Y if on else TEXT_DIM)
             p.drawText(QRectF(x, r.top(), 24, 12), Qt.AlignCenter, txt)
         if self.short:
-            badge = QRectF(-34, -9, 68, 18)
+            txt = tr("⚠ ลัดวงจร!")
+            f = QFont("Segoe UI", 8, QFont.Bold)
+            bw = max(68.0, QFontMetricsF(f).horizontalAdvance(txt) + 12)
+            badge = QRectF(-bw / 2, -9, bw, 18)
             p.setPen(QPen(QColor("#FFFFFF"), 1))
             p.setBrush(QColor("#E03131") if bad else QColor("#9C1C1C"))
             p.drawRoundedRect(badge, 4, 4)
-            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+            p.setFont(f)
             p.setPen(QColor("white"))
-            p.drawText(badge, Qt.AlignCenter, tr("⚠ ลัดวงจร!"))
+            p.drawText(badge, Qt.AlignCenter, txt)
 
 
 # ======================= อินเวอร์เตอร์ =======================

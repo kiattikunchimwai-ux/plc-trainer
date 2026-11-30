@@ -172,6 +172,23 @@ PANELS = {
                        "จะเปลี่ยนทิศต้องกด Stop ก่อน · OL ทริป = หยุดทันที\n\n"
                        "X0 FWD · X1 REV · X2 Stop · X3 OL (NC)\nY0 หมุนหน้า · Y1 หมุนกลับ"),
     ]),
+    "reversing_breaker.plcpanel": PanelDoc("กลับทางหมุน + เบรกเกอร์ (ลัดวงจรเหมือนจริง)", [
+        D.new("pushbutton", 0, 0, label="FWD", address="X0", color="green", key="1"),
+        D.new("pushbutton", 110, 0, label="REV", address="X1", color="yellow", key="2"),
+        D.new("pushbutton", 220, 0, label="Stop", address="X2", color="red", key="3"),
+        D.new("overload", 330, 0, label="OL1", address="X3", addr_motor="Y0", ir_a=1.9, trip_class="10",
+              reset="manual", hardwire="on", key="4"),
+        D.new("breaker", 440, 0, label="Q1", address="X4", addr_motor="Y0", brk_type="mpcb", rating_a=2.0),
+        D.new("motor_rev", 120, 200, label="มอเตอร์ 0.75 kW", address="Y0", addr_rev="Y1",
+              fla=1.9, kw=0.75, rpm=1400, accel_s=0.8, decel_s=1.5),
+        D.new("lamp", 300, 180, label="หมุนหน้า", address="Y0", color="green"),
+        D.new("lamp", 300, 290, label="หมุนกลับ", address="Y1", color="orange"),
+        task(640, 130, "โจทย์: เหมือนกลับทางหมุน แต่มีเบรกเกอร์ Q1 (MPCB 2 A) ป้องกันมอเตอร์\n"
+                       "ลองสั่ง Y0 กับ Y1 พร้อมกัน → กระแสลัดวงจร ~38 A → Q1 ตัดทันที มอเตอร์หยุด\n"
+                       "OL1 ต่อ 95-96 ตัดคอยล์: ทริปแล้วมอเตอร์หยุดเองแม้ PLC ยังสั่ง\n"
+                       "โปรแกรมที่ดี: X4 (Q1 ต่ออยู่) และ X3 (OL ปกติ) ต้องเป็นเงื่อนไขก่อนเดิน\n\n"
+                       "X0 FWD · X1 REV · X2 Stop · X3 OL (NC) · X4 Q1 aux (NO)\nY0 หมุนหน้า · Y1 หมุนกลับ"),
+    ]),
     "vfd_conveyor.plcpanel": PanelDoc("สายพานปรับความเร็วด้วย VFD", [
         D.new("pushbutton", 0, 0, label="Start", address="X0", color="green", key="1"),
         D.new("pushbutton", 110, 0, label="Stop", address="X1", color="red", key="2"),
@@ -325,7 +342,93 @@ LEVEL_PANELS.update({
     "12_parking.plcpanel": _variant("parking.plcpanel", "ด่าน 12: ลานจอดรถ",
                                     **{"จำนวนช่องจอด (D10)": {"value": 3}}),
     "13_vfd.plcpanel": _variant("vfd_conveyor.plcpanel", "ด่าน 13: สายพานปรับความเร็วด้วย VFD"),
+    "15_greenhouse.plcpanel": PanelDoc("ด่าน 15: โรงเรือนอัจฉริยะ (IoT)", [
+        D.new("selector", 0, 0, label="Auto", address="X0", key="1"),
+        D.new("iot_sensor", 180, 20, label="TH1", address="D60", addr_hum="D61", addr_link="X20",
+              base_c=25.0, swing_c=0.0, interval_s=1.0, hum_pct=70),
+        D.new("iot_node", 340, 20, label="พัดลม", address="Y20", addr_fb="X21", addr_btn="X22", addr_link="X23",
+              latency_ms=150),
+        D.new("gauge", 180, 160, label="อุณหภูมิ ×10 (D60)", address="D60", style="needle", min=150, max=400, unit=""),
+        D.new("lamp", 0, 150, label="สัญญาณหลุด", address="Y1", color="red"),
+        D.new("lamp", 0, 290, label="พัดลมทำงาน", address="Y20", color="green"),
+        task(760, 20, "โจทย์: โรงเรือนอัจฉริยะ — เซนเซอร์ไร้สายส่งอุณหภูมิ ×10 เข้า D60 (285 = 28.5 °C)\n"
+                      "เปิด Auto (X0) → พัดลม Y20 เปิดเมื่อ D60 ≥ 300 และปิดเมื่อ D60 ≤ 280 (Hysteresis)\n"
+                      "สัญญาณหลุด (X20 = 0) → ไฟเตือน Y1 ติด + เปิดพัดลมไว้ก่อน (fail-safe)\n"
+                      "ปิด Auto → พัดลมดับ\n\n"
+                      "X0 Auto · X20 เซนเซอร์เชื่อมต่อ · D60 อุณหภูมิ ×10 · Y1 เตือน · Y20 พัดลม (ESP32)\n"
+                      "คลิกเซนเซอร์ = อุ่นด้วยมือ · ใส่ Fault \"สัญญาณหลุด\" เพื่อลองกรณีหลุด", width=360),
+    ]),
 })
+
+
+def _wired(doc: PanelDoc, ids: dict, wires: list[tuple[str, str]]) -> PanelDoc:
+    """ตั้ง id อุปกรณ์ตามชื่อ (ใช้อ้างในสาย) แล้วใส่สายที่ต่อไว้ให้แล้ว."""
+    for name, d in ids.items():
+        d.id = name
+    doc.wires = [{"a": a, "b": b, "color": "red" if "+V" in a + b or "bp:" in a + b else "blue"} for a, b in wires]
+    return doc
+
+
+_W = {"plc": D.new("plc", 120, -60), "psu": D.new("psu", -380, -70),
+      "bp": D.new("busbar", -380, 70, label="+24V"), "bn": D.new("busbar", -380, 140, label="0V"),
+      "start": D.new("pushbutton", -200, 230, label="Start", address="X0", color="green", key="1"),
+      "stop": D.new("pushbutton", -90, 230, label="Stop", address="X1", contact="NC", color="red", key="2"),
+      "k1": D.new("contactor", 260, 230, label="K1", address="Y0")}
+LEVEL_PANELS["16_wiring.plcpanel"] = _wired(PanelDoc("ด่าน 16: เดินสาย Start/Stop + คอนแทคเตอร์", list(_W.values()) + [
+    task(480, 160, "โจทย์: ladder ใส่ไว้ให้แล้ว (Start ค้างสถานะ, Stop เป็น NC) — งานคือ ต่อสายให้ถูก\n"
+                   "1) ระบบ sink: S/S → +24V แล้วปุ่มต่อระหว่างขา X กับ 0V\n"
+                   "2) Start (13-14 NO) → X0 · Stop (11-12 NC) → X1\n"
+                   "3) COM0 → +24V · Y0 → คอยล์ K1 (A1) · A2 → 0V\n"
+                   "4) หน้าสัมผัสช่วย K1 13 → X2, 14 → 0V (ป้อนกลับ: PLC รู้ว่า K1 ดึงจริง)\n\n"
+                   "แก้ไขผัง → 🔌 เดินสาย แล้วลากจากขั้วถึงขั้ว · 📟 มัลติมิเตอร์ช่วยหาสายที่ขาด", width=360),
+]), _W, [("psu:+V", "bp:1"), ("psu:-V", "bn:1")])
+
+
+def _phase_color(a: str, b: str) -> str:
+    t = {x.split(":", 1)[1] for x in (a, b)}
+    if t & {"+V"}:
+        return "red"
+    if t & {"-V"}:
+        return "blue"
+    if t & {"L1", "1/L1", "2/T1", "U", "1", "2"}:
+        return "brown"
+    if t & {"L2", "3/L2", "4/T2", "V", "3", "4"}:
+        return "black"
+    if t & {"L3", "5/L3", "6/T3", "W", "5", "6"}:
+        return "grey"
+    return "orange"
+
+
+def _reversing_3ph() -> PanelDoc:
+    """ตัวอย่างเดินสายไฟกำลัง 3 เฟส: Q1 → K1 (หน้า) / K2 (กลับ สลับ L1↔L3) → F1 → M1 · คอยล์จาก PLC Y0/Y1 ผ่าน OL 95-96."""
+    ids = {"src": D.new("supply3", -60, 40), "q1": D.new("breaker", 170, 40, label="Q1", brand="schneider"),
+           "k1": D.new("contactor", 120, 210, label="K1", address="Y0", brand="schneider"),
+           "k2": D.new("contactor", 260, 210, label="K2", address="Y1", brand="schneider"),
+           "f1": D.new("overload", 190, 380, label="F1", address="X5", brand="schneider"),
+           "m1": D.new("motor_rev", 190, 540, label="M1", address="Y0", addr_rev="Y1"),
+           "plc": D.new("plc", 620, 120), "psu": D.new("psu", 620, 380)}
+    for name, d in ids.items():
+        d.id = name
+    wires = [("src:L1", "q1:1"), ("src:L2", "q1:3"), ("src:L3", "q1:5"),
+             ("q1:2", "k1:1/L1"), ("q1:4", "k1:3/L2"), ("q1:6", "k1:5/L3"),
+             ("q1:2", "k2:1/L1"), ("q1:4", "k2:3/L2"), ("q1:6", "k2:5/L3"),
+             ("k1:2/T1", "f1:1/L1"), ("k1:4/T2", "f1:3/L2"), ("k1:6/T3", "f1:5/L3"),
+             ("k2:2/T1", "f1:5/L3"), ("k2:4/T2", "f1:3/L2"), ("k2:6/T3", "f1:1/L1"),
+             ("f1:2/T1", "m1:U"), ("f1:4/T2", "m1:V"), ("f1:6/T3", "m1:W"),
+             ("psu:+V", "f1:95"), ("f1:96", "plc:COM0"), ("plc:Y0", "k1:A1"), ("plc:Y1", "k2:A1"),
+             ("k1:A2", "psu:-V"), ("k2:A2", "psu:-V")]
+    doc = PanelDoc("เดินสายกลับทางมอเตอร์ 3 เฟส", list(ids.values()) + [
+        task(560, 560, "โจทย์: ตัวอย่างไฟกำลัง 3 เฟส (ต่อสายไว้ครบแล้ว)\n"
+                       "Y0 → K1 = หมุนหน้า · Y1 → K2 (สลับ L1↔L3) = หมุนกลับ\n"
+                       "Y0 + Y1 พร้อมกัน = เฟสชนเฟส → เบรกเกอร์ Q1 ทริป\n"
+                       "→ ladder ต้องมี interlock · OL ทริป = 95-96 เปิด คอยล์หลุด\n"
+                       "ลองถอดสาย U V W หนึ่งเส้น = ขาดเฟส (มอเตอร์ครางไม่หมุน)\n"
+                       "อินพุต: X5 = OL ทริป · X12 = เบรกเกอร์ Q1 ต่ออยู่", width=380)])
+    doc.wires = [{"a": a, "b": b, "color": _phase_color(a, b)} for a, b in wires]
+    return doc
+
+
+PANELS["motor_reversing_3phase.plcpanel"] = _reversing_3ph()
 
 
 def main(only: list[str] | None = None):

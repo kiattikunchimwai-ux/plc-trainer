@@ -83,6 +83,18 @@
  "levels/14_fault_find.yaml": [
   "1a3ab0bcc834272056b87b813dd586fc8b3b9dbf8ea9d0710d00c3c708d205ba"
  ],
+ "levels/15_greenhouse.plcpanel": [
+  "d1fdfdda705d90f5b4bba5bd1da369c8c0ea574a83b8eb0fee7394aedc40936c"
+ ],
+ "levels/15_greenhouse.yaml": [
+  "aae6b71c98c8f4b3579350721014487d1e1ab1ce0f2711194c95561aa1a0faf2"
+ ],
+ "levels/16_wiring.plcpanel": [
+  "2a08e5250f8c086d66b197085f09e9603b2c3556c2ef208320486ab32bcc8745"
+ ],
+ "levels/16_wiring.yaml": [
+  "50eceed2165d7120bf82c93f8e317610befa28079b02b056e3afad5f59418f40"
+ ],
  "panels/air_system.plcpanel": [
   "a40c42bb789ad8da48c76c7a8b7a1be70f75839b5d825bb1257109cbfc09c9ab"
  ],
@@ -101,6 +113,9 @@
  "panels/mixing.plcpanel": [
   "7a4d48479765df0be82c79ceccbd6102ccdc7195f4e6f22cd4bbdd01492884bf"
  ],
+ "panels/motor_reversing_3phase.plcpanel": [
+  "29e97f4a7692c3629c6db2099a800d8e834b98234998228035274ce052eec173"
+ ],
  "panels/parking.plcpanel": [
   "b7c76aebeef3213dc8bb84094787819003270d493f8fd8737f6c571d66af11e0"
  ],
@@ -109,6 +124,9 @@
  ],
  "panels/reversing.plcpanel": [
   "202bbb5c796a16b86e18d862d2e36bd5f4066b9715fc017af4cd2b319b83e380"
+ ],
+ "panels/reversing_breaker.plcpanel": [
+  "c6f11f03293cfdec72dafe2c7e6f1feaa09d42a09f962cb42c7172704fc0c553"
  ],
  "panels/sorting.plcpanel": [
   "e5d61ae8c31c23d9127663beae3cedc60135e3f782ab7e138da302bf364d9936"

@@ -11,7 +11,7 @@
 | plcsimulator.net | Ladder/ST บนเบราว์เซอร์ | ฟรี (สมัครบัญชี) |
 | OpenPLC (Autonomy) | runtime/editor โอเพนซอร์ส IEC 61131-3 | GitHub Sponsors (รายครั้ง/รายเดือน, สปอนเซอร์ได้ชื่อในหน้า About ของ Editor), Patreon, โปรแกรมพาร์ทเนอร์บริษัท "Autonomy Friends" |
 
-## จุดยืนของ PLC Trainer
+## จุดยืนของ Logiq
 - เน้น Mitsubishi (GX Works3/GX Simulator3) ที่วิทยาลัยไทยใช้ — คู่แข่งส่วนใหญ่เน้น Allen-Bradley/IEC
 - ตรวจผลแบบ black-box + ฟิสิกส์อุปกรณ์สมจริง + ด่านหาจุดเสีย + เครื่องมือครู (โหมดสอบ/ห้องเรียน/ตัวแก้ไขด่าน)
 - ฟรี + โดเนท (แบบ OpenPLC) → ภาษาอังกฤษเปิดตลาด itch.io/Steam ที่ Automation/LogixPro อยู่

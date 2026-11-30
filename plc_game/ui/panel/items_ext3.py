@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QFont, QPen
 from ...panel import physics
 from .. import theme
 from . import paintkit as pk
-from .items import JAM, DeviceItem, MotorSim, OutputItem, _bit
+from .items import JAM, DeviceItem, MotorSim, OutputItem, _bit, watched_current, watched_motors
 from .items_ext import _emit_word as item_emit_word
 
 ON_Y = QColor(theme.SIGNAL_COLORS["Y"])
@@ -648,12 +648,16 @@ class MotorYDItem(MotorSim, DeviceItem):
             self.shorted = True
         elif self.shorted and not self.star and not self.delta:
             self.shorted = False
-        if self.ol_tripped:                         # OL ในตัวตัดวงจรคอยล์ทุกตัว
+        if self.ol_tripped or self.cut:             # OL ในตัว / เบรกเกอร์ภายนอก ตัดวงจรทุกตัว
             m = "off"
-        self.mode = "short" if self.shorted else m
+        self.mode = "short" if (self.shorted and not self.cut) else m
+
+    def is_shorted(self) -> bool:
+        return self.mode == "short"
 
     # ---------- simulation ----------
     def tick(self, dt):
+        self.check_power()
         self._update_mode()
         jam = self.fault == "jammed"
         target = 0.0 if jam else physics.yd_target(self.mode)
@@ -666,8 +670,9 @@ class MotorYDItem(MotorSim, DeviceItem):
         self.star_t = self.star_t + dt if self.mode == "star" else 0.0
         self.jerk_t = max(0.0, self.jerk_t - dt)
         fla = self.fnum("fla")
-        if fla > 0:
-            self.theta = physics.ol_heat_step(self.theta, self.current_a, fla, physics.ol_tau(10), dt)
+        if fla > 0:                                  # กระแสลัดวงจร (เฟสชนเฟสหลัง OL) เป็นงานของเบรกเกอร์ ไม่ใช่ไบเมทัล
+            heat_i = 0.0 if self.mode == "short" else self.current_a
+            self.theta = physics.ol_heat_step(self.theta, heat_i, fla, physics.ol_tau(10), dt)
             if not self.ol_tripped and self.theta >= physics.OL_TRIP_THETA:
                 self.ol_tripped = True
         if self.speed:
@@ -701,7 +706,7 @@ class MotorYDItem(MotorSim, DeviceItem):
             s += tr(" · ⚠ ค้างสตาร์นานเกิน — แรงบิดต่ำ มอเตอร์ร้อน")
         if self.ol_tripped:
             s += tr(" · OL ทริป! (คลิกมอเตอร์เพื่อรีเซ็ตเมื่อเย็นลง)")
-        return s
+        return s + self.cut_text()
 
     # ---------- painting ----------
     def boundingRect(self):
@@ -937,6 +942,9 @@ class DCMotorItem(DeviceItem):
     def short(self) -> bool:
         return not self.bldc and self.a and self.b
 
+    def is_shorted(self) -> bool:
+        return self.short and not self.cut
+
     def cmd_k(self) -> float:
         if self.cmd is None:
             return 1.0
@@ -967,9 +975,10 @@ class DCMotorItem(DeviceItem):
 
     # ---------- simulation ----------
     def tick(self, dt):
+        cut = self.check_power()
         jam = self.fault == "jammed"
-        self.alarm = self.bldc and self.a and (self.fault == "hall_fail" or jam)
-        d = 0 if (jam or self.alarm) else self.direction()
+        self.alarm = self.bldc and self.a and (self.fault == "hall_fail" or jam) and not cut
+        d = 0 if (jam or self.alarm or cut) else self.direction()
         k = self.cmd_k() * (0.5 if self.fault == "brush_worn" and not self.bldc else 1.0)
         target = d * k
         if jam:
@@ -987,7 +996,7 @@ class DCMotorItem(DeviceItem):
 
     def state_text(self):
         if self.short:
-            return tr("⚠ ลัดวงจร! สั่งเดินหน้าและถอยหลังพร้อมกัน (รีเลย์กลับขั้วต่อชนกัน)")
+            return tr("⚠ ลัดวงจร! สั่งเดินหน้าและถอยหลังพร้อมกัน (รีเลย์กลับขั้วต่อชนกัน)") + self.cut_text()
         kind = "BLDC" if self.bldc else tr("DC แปรงถ่าน")
         if self.bldc:
             cmd = tr("EN {0} · DIR {1}", "ON" if self.a else "OFF", tr("กลับ") if self.b else tr("หน้า"))
@@ -997,7 +1006,7 @@ class DCMotorItem(DeviceItem):
         s = f"{kind} · {cmd}{sp} · {self.rpm():+d} rpm"
         if self.alarm:
             s += tr(" · ⚠ ไดรฟ์ ALARM (ปิด EN แล้วแก้สาเหตุ)")
-        return s
+        return s + self.cut_text()
 
     def paint_body(self, p):
         r = self.body_rect()
@@ -1249,11 +1258,302 @@ class StepperItem(DeviceItem):
             _txt(p, badge, msg, "#0E1218" if msg.startswith("✔") else "white", SMALL)
 
 
+# ======================= เบรกเกอร์ / ฟิวส์ =======================
+class BreakerItem(DeviceItem):
+    """ตัดไฟกำลังของมอเตอร์ที่ป้องกัน: ลัดวงจร = ทริปแม่เหล็กทันที · กระแสเกินนาน = ทริปความร้อน.
+    หน้าสัมผัสช่วย 13-14 (NO) → PLC เห็น 1 เมื่อเบรกเกอร์ต่ออยู่."""
+    W, H = 64, 92
+    FAULTS = {"aux_fail": tr("หน้าสัมผัสช่วยเสีย (ส่ง 0 ตลอด)"),
+              "nuisance": tr("ทริปเองบ่อย (ตั้งกระแสต่ำเกิน / ขั้วหลวม)")}
+    REASONS = {"short": tr("ลัดวงจร"), "overload": tr("กระแสเกิน"), "manual": tr("ปิดด้วยมือ"),
+               "nuisance": tr("ทริปเอง")}
+
+    def __init__(self, spec):
+        super().__init__(spec)
+        self.closed = True
+        self.reason = ""            # เหตุที่เปิด: short / overload / manual / nuisance
+        self.theta = 0.0
+        self.current = 0.0
+        self.peak = 0.0             # กระแสตอนทริป (แสดงให้นักเรียนเห็น)
+        self.motor_on = False
+        self.note = ""
+        self._sent = None
+        self._nuis_t = 0.0
+
+    @property
+    def btype(self) -> str:
+        return str(self.sprop("brk_type"))
+
+    @property
+    def is_fuse(self) -> bool:
+        return self.btype == "fuse"
+
+    def rating(self) -> float:
+        r = self.fnum("rating_a")
+        if r > 0:
+            return r
+        for m in watched_motors(self):          # 0 = ตาม FLA ของมอเตอร์ × 1.15
+            fla = m.fnum("fla")
+            if fla > 0:
+                return fla * 1.15
+        return 0.0
+
+    # ---------- I/O ----------
+    def signal(self) -> int:
+        return 0 if self.fault == "aux_fail" else int(self.closed)
+
+    def input_signals(self):
+        a = self.addr_of("address")
+        return [(a, self.signal(), False)] if a else []
+
+    def _sync(self):
+        v = self.signal()
+        if v != self._sent:
+            self._sent = v
+            self.emit_bit("address", v)
+
+    def on_fault_changed(self):
+        self._sync()
+
+    def cuts(self, addrs: set[str]) -> str:
+        if not self.closed and self.addr_of("addr_motor") in addrs:
+            return tr("{0} ({1})", self.shown_label, self.REASONS.get(self.reason, self.reason))
+        return ""
+
+    def apply_snapshot(self, snap):
+        self.motor_on = _bit(snap, self.addr_of("addr_motor"))
+
+    # ---------- simulation ----------
+    def trip(self, reason: str):
+        self.closed = False
+        self.reason = reason
+        self.peak = self.current
+        self.flash()
+        self.update()
+
+    def tick(self, dt):
+        if self.closed:
+            ir = self.rating()
+            self.current = watched_current(self, ir, self.motor_on)
+            self.theta, why = physics.breaker_step(self.theta, self.current, ir, self.btype,
+                                                   str(self.sprop("curve")), dt)
+            if not why and self.fault == "nuisance" and self.current > 0:
+                self._nuis_t += dt
+                why = "nuisance" if self._nuis_t >= 3.0 else ""
+            if why:
+                self._nuis_t = 0.0
+                self.trip(why)
+        else:
+            self.current = 0.0
+            self.theta = physics.ol_heat_step(self.theta, 0.0, 1.0, physics.ol_tau(10), dt)
+        if self.current or self.theta > 1e-3:
+            self.update()
+        self._sync()
+
+    def on_press(self, pos):
+        self.note = ""
+        if self.closed:                                   # โยกลง = ปิดด้วยมือ
+            self.closed, self.reason = False, "manual"
+        elif self.is_fuse and self.reason in ("short", "overload", "nuisance"):
+            self.theta = 0.0                              # เปลี่ยนฟิวส์ใหม่
+            self.closed, self.reason = True, ""
+            self.note = tr(" · เปลี่ยนฟิวส์ใหม่แล้ว")
+        elif self.reason == "overload" and self.theta >= physics.OL_TRIP_THETA * 0.7:
+            self.note = tr(" · ⚠ ยังร้อนอยู่ รีเซ็ตไม่ได้ รอให้เย็นก่อน")
+        else:
+            self.closed, self.reason = True, ""
+            if any(m.short for m in watched_motors(self) if hasattr(m, "short")) or \
+                    any(getattr(m, "shorted", False) for m in watched_motors(self)):
+                self.note = tr(" · ⚠ ยังลัดวงจรอยู่ จะทริปอีก — แก้โปรแกรมก่อน")
+        self._sync()
+        self.update()
+        self.refresh_tooltip()
+
+    def state_text(self):
+        if self.closed:
+            s = tr("ต่ออยู่ (ON) · กระแส {0:.1f} A / พิกัด {1:.1f} A", self.current, self.rating())
+        else:
+            why = self.REASONS.get(self.reason, self.reason)
+            head = tr("ฟิวส์ขาด") if (self.is_fuse and self.reason != "manual") else tr("ตัดวงจร (OFF)")
+            s = tr("{0}: {1}", head, why)
+            if self.reason in ("short", "overload") and self.peak:
+                s += tr(" · กระแสตอนตัด {0:.0f} A", self.peak)
+        if self.is_fuse and not self.closed and self.reason != "manual":
+            hint = tr("คลิก = เปลี่ยนฟิวส์")
+        else:
+            hint = tr("คลิก = โยกเปิด/ปิด")
+        return s + tr(" · ส่ง {0}", self.signal()) + self.note + " · " + hint
+
+    # ---------- painting ----------
+    def paint_body(self, p):
+        r = self.body_rect()
+        pk.plate(p, r, 4, fill="#E6E0CC" if self.is_fuse else "#D9DDE2", edge="#F3F5F7")
+        title = {"mpcb": "MPCB", "mccb": "MCB", "fuse": "FUSE"}.get(self.btype, "CB")
+        _txt(p, QRectF(r.left(), r.top() + 2, r.width(), 10), title, "#2B323C", SMALL)
+        ir = self.rating()
+        _txt(p, QRectF(r.left(), r.top() + 12, r.width(), 9), f"{ir:.1f} A" if ir else "— A", "#2B323C", TINY)
+        tripped = not self.closed and self.reason != "manual"
+        if self.is_fuse:                                   # ไส้ฟิวส์: ต่อ = เส้นตรง, ขาด = ขาดกลาง
+            body = QRectF(-12, r.top() + 26, 24, 40)
+            p.setPen(QPen(pk.INK, 1))
+            p.setBrush(QColor("#F7F3E6"))
+            p.drawRoundedRect(body, 4, 4)
+            p.setPen(QPen(QColor(RED) if tripped else QColor("#8A6D1F"), 2))
+            if tripped:
+                p.drawLine(QPointF(0, body.top() + 4), QPointF(0, body.center().y() - 5))
+                p.drawLine(QPointF(0, body.center().y() + 5), QPointF(0, body.bottom() - 4))
+            else:
+                p.drawLine(QPointF(0, body.top() + 4), QPointF(0, body.bottom() - 4))
+        else:                                              # คันโยก: บน = ON, กลาง = ทริป, ล่าง = OFF
+            slot = QRectF(-9, r.top() + 26, 18, 40)
+            p.setPen(QPen(pk.INK, 1))
+            p.setBrush(QColor("#2B323C"))
+            p.drawRoundedRect(slot, 3, 3)
+            if self.closed:
+                y = slot.top() + 3
+            elif tripped:
+                y = slot.center().y() - 7
+            else:
+                y = slot.bottom() - 17
+            p.setBrush(QColor("#3B4350") if self.closed else QColor("#5A6472"))
+            p.drawRoundedRect(QRectF(-7, y, 14, 14), 2, 2)
+            _txt(p, QRectF(slot.right() + 1, slot.top(), 12, 8), "I", "#2B323C", TINY)
+            _txt(p, QRectF(slot.right() + 1, slot.bottom() - 8, 12, 8), "O", "#2B323C", TINY)
+        flag = QRectF(r.left() + 6, r.bottom() - 19, r.width() - 12, 13)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#E03131") if tripped else QColor("#2F9E44") if self.closed else QColor("#5A6472"))
+        p.drawRoundedRect(flag, 3, 3)
+        if tripped:
+            txt = tr("ลัดวงจร!") if self.reason == "short" else "TRIP"
+        else:
+            txt = "ON" if self.closed else "OFF"
+        _txt(p, flag, txt, "white", SMALL)
+        if self.closed and ir > 0 and self.theta > 1e-3:   # แถบความร้อน
+            k = min(self.theta / physics.OL_TRIP_THETA, 1.0)
+            bar = QRectF(r.left() + 6, r.bottom() - 24, r.width() - 12, 3)
+            p.setBrush(QColor("#1E242C"))
+            p.drawRect(bar)
+            p.setBrush(QColor(AMBER))
+            p.drawRect(QRectF(bar.left(), bar.top(), bar.width() * k, bar.height()))
+        pk.led(p, r.right() - 8, r.top() + 8, self.closed, GREEN, 2.8)
+
+
+# ======================= R5: เครื่องวัดรอบ =======================
+def signed_rpm(m) -> tuple[float, bool]:
+    """(รอบจริงแบบมีเครื่องหมาย: ลบ = หมุนกลับ, มอเตอร์ได้ไฟ) ของอุปกรณ์ที่ผูก — มอเตอร์ทุกแบบในผัง."""
+    if m is None:
+        return 0.0, False
+    if hasattr(m, "rpm_now"):                                   # motor / motor_rev / motor_yd
+        return float(m.speed) * m.fnum("rpm", 1400), bool(getattr(m, "drive_dir", 0))
+    if hasattr(m, "hz"):                                        # vfd
+        return m.hz / 50.0 * m.fnum("motor_rpm", 1450), bool(getattr(m, "run", False) or getattr(m, "rev", False))
+    if hasattr(m, "spr"):                                       # stepper: พัลส์/วินาที ÷ พัลส์ต่อรอบ × 60
+        return m.v / max(float(m.spr), 1.0) * 60.0, bool(m.ena)
+    rpm = getattr(m, "rpm", None)                               # dc_motor
+    if callable(rpm):
+        return float(rpm()), bool(getattr(m, "a", False) or getattr(m, "b", False) or rpm() != 0)
+    return 0.0, False
+
+
+def source_rpm(m) -> tuple[float, bool]:
+    """(รอบจริง ≥ 0, มอเตอร์ได้ไฟ)."""
+    rpm, on = signed_rpm(m)
+    return abs(rpm), on
+
+
+class TachoItem(DeviceItem):
+    """มิเตอร์วัดรอบติดหน้าตู้ (ตัวเลข LED แดง) + หัววัดที่เพลามอเตอร์ · ค่า → D, รอบต่ำ/รอบเกิน → X."""
+    W, H = 96, 54
+    FAULTS = {"probe_gap": tr("หัววัดห่างเฟืองเกินไป (อ่านได้ 0)"), "relay_stuck": tr("หน้าสัมผัสเตือนค้าง ON")}
+
+    def __init__(self, spec):
+        super().__init__(spec)
+        self.shown = 0.0
+        self.value = 0
+        self.low = self.high = False
+        self.run_s = -1.0
+
+    def motor(self):
+        return self.linked("link_motor")
+
+    def input_signals(self):
+        out = []
+        a = self.addr_of("address")
+        if a:
+            out.append((a, self.value, True))
+        for prop, v in (("addr_low", self.low), ("addr_high", self.high)):
+            b = self.addr_of(prop)
+            if b:
+                out.append((b, int(v), False))
+        return out
+
+    def state_text(self):
+        m = self.motor()
+        s = tr("{0} rpm", self.value)
+        if self.low:
+            s += tr(" · ⚠ รอบต่ำ")
+        if self.high:
+            s += tr(" · ⚠ รอบเกิน")
+        return s + ("" if m else tr(" · ไม่ได้ผูกมอเตอร์"))
+
+    def tick(self, dt):
+        rpm, powered = source_rpm(self.motor())
+        if self.fault == "probe_gap":
+            rpm = 0.0
+        self.run_s = (max(self.run_s, 0.0) + dt) if powered else -1.0
+        self.shown = physics.tacho_filter(self.shown, rpm, dt, self.fnum("filter_ms", 200))
+        v = int(round(self.shown))
+        low, high = physics.speed_alarm(self.shown, self.fnum("low_rpm", 300), self.fnum("high_rpm", 0),
+                                        self.run_s, self.fnum("start_delay_s", 2))
+        if self.fault == "relay_stuck":
+            low = high = True
+        if v != self.value:
+            self.value = v
+            item_emit_word(self, "address", v)
+            self.update()
+        for prop, old, new in (("addr_low", self.low, low), ("addr_high", self.high, high)):
+            if old != new:
+                setattr(self, "low" if prop == "addr_low" else "high", new)
+                self.emit_bit(prop, int(new))
+                self.update()
+
+    def paint_body(self, p):
+        r = self.body_rect()
+        pk.plate(p, r, 4, fill="#2A3038", edge="#4A5260")
+        disp = QRectF(r.left() + 6, r.top() + 6, r.width() - 12, 24)
+        p.setPen(QPen(pk.INK, 1))
+        p.setBrush(QColor("#140606"))
+        p.drawRoundedRect(disp, 2, 2)
+        p.setFont(QFont("Consolas", 12, QFont.Bold))
+        p.setPen(QColor("#FF3B30") if self.value or self.motor() else QColor("#5A1F1F"))
+        p.drawText(disp.adjusted(0, 0, -16, 0), Qt.AlignRight | Qt.AlignVCenter, f"{self.value:d}")
+        _txt(p, QRectF(disp.right() - 16, disp.bottom() - 10, 15, 9), "rpm", "#C77", TINY)
+        y = r.bottom() - 11
+        for i, (lab, on, col) in enumerate((("LOW", self.low, "#FF9F1C"), ("HIGH", self.high, "#FF4D4D"))):
+            x = r.left() + 10 + i * 30
+            pk.led(p, x, y, on, col, 2.6)
+            _txt(p, QRectF(x + 4, y - 5, 26, 10), lab, "#C9CED6", TINY, Qt.AlignLeft | Qt.AlignVCenter)
+        a = (self.shown / 1500.0 * 360.0 * 3) % 360          # หัววัด + เฟืองหมุนตามรอบ (มุมแสดงผลเท่านั้น)
+        c = QPointF(r.right() - 13, y)
+        p.setPen(QPen(QColor("#8C96A3"), 1))
+        p.setBrush(QColor("#3A414C"))
+        p.drawEllipse(c, 7, 7)
+        p.save()
+        p.translate(c)
+        p.rotate(a)
+        p.setPen(QPen(QColor("#C9CED6"), 1.6))
+        for k in range(4):
+            p.rotate(90)
+            p.drawLine(QPointF(0, -3), QPointF(0, -6.5))
+        p.restore()
+
+
 CLASSES = {
+    "tacho": TachoItem,
     "stepper": StepperItem,
     "dc_motor": DCMotorItem,
     "vacuum": VacuumItem,
     "motor_yd": MotorYDItem,
     "relay": RelayItem, "latch_relay": LatchRelayItem, "ssr": SSRItem,
-    "phase_relay": PhaseRelayItem, "safety_relay": SafetyRelayItem,
+    "phase_relay": PhaseRelayItem, "safety_relay": SafetyRelayItem, "breaker": BreakerItem,
 }

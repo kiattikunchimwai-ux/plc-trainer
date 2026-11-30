@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "name": "ด่าน 16: เดินสาย Start/Stop + คอนแทคเตอร์",
+  "devices": [
+    {
+      "kind": "plc",
+      "x": 120,
+      "y": -60,
+      "props": {
+        "label": "PLC"
+      },
+      "id": "plc"
+    },
+    {
+      "kind": "psu",
+      "x": -380,
+      "y": -70,
+      "props": {},
+      "id": "psu"
+    },
+    {
+      "kind": "busbar",
+      "x": -380,
+      "y": 70,
+      "props": {
+        "label": "+24V"
+      },
+      "id": "bp"
+    },
+    {
+      "kind": "busbar",
+      "x": -380,
+      "y": 140,
+      "props": {
+        "label": "0V"
+      },
+      "id": "bn"
+    },
+    {
+      "kind": "pushbutton",
+      "x": -200,
+      "y": 230,
+      "props": {
+        "label": "Start",
+        "address": "X0",
+        "contact": "NO",
+        "color": "green",
+        "key": "1"
+      },
+      "id": "start"
+    },
+    {
+      "kind": "pushbutton",
+      "x": -90,
+      "y": 230,
+      "props": {
+        "label": "Stop",
+        "address": "X1",
+        "contact": "NC",
+        "color": "red",
+        "key": "2"
+      },
+      "id": "stop"
+    },
+    {
+      "kind": "contactor",
+      "x": 260,
+      "y": 230,
+      "props": {
+        "label": "K1",
+        "address": "Y0",
+        "addr_aux": ""
+      },
+      "id": "k1"
+    },
+    {
+      "kind": "note",
+      "x": 480,
+      "y": 160,
+      "props": {
+        "label": "",
+        "text": "โจทย์: ladder ใส่ไว้ให้แล้ว (Start ค้างสถานะ, Stop เป็น NC) — งานคือ ต่อสายให้ถูก\n1) ระบบ sink: S/S → +24V แล้วปุ่มต่อระหว่างขา X กับ 0V\n2) Start (13-14 NO) → X0 · Stop (11-12 NC) → X1\n3) COM0 → +24V · Y0 → คอยล์ K1 (A1) · A2 → 0V\n4) หน้าสัมผัสช่วย K1 13 → X2, 14 → 0V (ป้อนกลับ: PLC รู้ว่า K1 ดึงจริง)\n\nแก้ไขผัง → 🔌 เดินสาย แล้วลากจากขั้วถึงขั้ว · 📟 มัลติมิเตอร์ช่วยหาสายที่ขาด",
+        "size": 9,
+        "width": 360,
+        "color": "yellow"
+      },
+      "id": "1e9e82d4"
+    }
+  ],
+  "wires": [
+    {
+      "a": "psu:+V",
+      "b": "bp:1",
+      "color": "red"
+    },
+    {
+      "a": "psu:-V",
+      "b": "bn:1",
+      "color": "blue"
+    }
+  ]
+}

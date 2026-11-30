@@ -1,11 +1,11 @@
-"""วิซาร์ดสร้างด่านในห้องของผู้ใช้: ผัง → แม่แบบ → ชื่อ/โจทย์."""
+"""วิซาร์ดสร้างด่านในห้องของผู้ใช้ (หน้าเดียว): วิธีสร้าง (อัดจากการกด / แม่แบบ / ว่าง) → ผัง → ชื่อ/โจทย์."""
 from __future__ import annotations
 
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox, QLabel, QLineEdit, QPlainTextEdit,
-    QVBoxLayout,
+    QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+    QLineEdit, QPlainTextEdit, QPushButton, QRadioButton, QVBoxLayout,
 )
 
 from ..i18n import tr
@@ -15,8 +15,14 @@ from ..panel import PanelDoc, iolist
 from . import theme
 
 
+METHODS = (("template", tr("⚙ แม่แบบ"), tr("เลือกแบบงาน แล้วเลือกอุปกรณ์ — ได้เงื่อนไขตรวจทันที")),
+           ("record", tr("⏺ อัดจากการกด"), tr("ปิดหน้าต่างนี้แล้วกดอุปกรณ์บนผังตามลำดับ (เชื่อม PLC/Mock + ladder เฉลย) → "
+                                             "กด ⏹ แล้วโปรแกรมสร้างเงื่อนไขจากสิ่งที่เกิดให้")),
+           ("blank", tr("📄 ว่าง"), tr("เริ่มจากด่านว่าง แล้วเพิ่มเงื่อนไขเองในตัวแก้ไขด่าน")))
+
+
 class LevelWizard(QDialog):
-    """ผลลัพธ์อยู่ที่ self.draft (ยังไม่บันทึก) หลัง accept."""
+    """ผลลัพธ์อยู่ที่ self.draft (ยังไม่บันทึก) หลัง accept · method = "record" → ไม่มี draft (ผู้เรียกเริ่มบันทึกการกด)."""
 
     def __init__(self, folder: Path, existing: list, xy_base: int = 8, panel: str = "", parent=None):
         super().__init__(parent)
@@ -26,7 +32,26 @@ class LevelWizard(QDialog):
         self.draft: E.LevelDraft | None = None
         self.rows, self.devices = [], []
         self._auto_title = ""
+        self.method = "template"
         lay = QVBoxLayout(self)
+
+        g0 = QGroupBox(tr("วิธีสร้าง"))
+        v0 = QVBoxLayout(g0)
+        h0 = QHBoxLayout()
+        self.methods = QButtonGroup(self)
+        for i, (key, text, _help) in enumerate(METHODS):
+            rb = QRadioButton(text)
+            rb.setProperty("method", key)
+            self.methods.addButton(rb, i)
+            h0.addWidget(rb)
+        h0.addStretch(1)
+        v0.addLayout(h0)
+        self.lbl_method = QLabel()
+        self.lbl_method.setWordWrap(True)
+        self.lbl_method.setMinimumHeight(self.fontMetrics().height() * 3)
+        self.lbl_method.setStyleSheet(f"color:{theme.TEXT_DIM};")
+        v0.addWidget(self.lbl_method)
+        lay.addWidget(g0)
 
         g1 = QGroupBox(tr("1  ผังอุปกรณ์"))
         f1 = QFormLayout(g1)
@@ -41,7 +66,22 @@ class LevelWizard(QDialog):
         lay.addWidget(g1)
 
         g2 = QGroupBox(tr("2  งานแบบไหน"))
+        self.g_tpl = g2
         v2 = QVBoxLayout(g2)
+        hr = QHBoxLayout()
+        self.ed_task = QLineEdit()
+        self.ed_task.setPlaceholderText(tr("🧠 พิมพ์โจทย์ เช่น กด Start มอเตอร์ติดหลัง 3 วินาที กด Stop ดับ"))
+        self.ed_task.returnPressed.connect(self.read_task)
+        b_read = QPushButton(tr("อ่านโจทย์"))
+        b_read.setToolTip(tr("AI ในเครื่องอ่านคำสำคัญ (กด/ติดค้าง/หน่วง/นับ/สลับ/ลำดับ) แล้วเลือกแม่แบบ อุปกรณ์ และเวลาให้ — แก้ต่อได้"))
+        b_read.clicked.connect(self.read_task)
+        hr.addWidget(self.ed_task, 1)
+        hr.addWidget(b_read)
+        v2.addLayout(hr)
+        self.lbl_read = QLabel()
+        self.lbl_read.setWordWrap(True)
+        self.lbl_read.setVisible(False)
+        v2.addWidget(self.lbl_read)
         self.cb_tpl = QComboBox()
         self.tpls = C.templates()
         for t in self.tpls:
@@ -55,6 +95,7 @@ class LevelWizard(QDialog):
         lay.addWidget(g2)
 
         g3 = QGroupBox(tr("3  ชื่อและโจทย์"))
+        self.g_name = g3
         f3 = QFormLayout(g3)
         self.ed_title = QLineEdit()
         self.ed_title.setPlaceholderText(tr("เช่น มอเตอร์สายพานขนของ"))
@@ -70,8 +111,9 @@ class LevelWizard(QDialog):
         self.lbl_err.setStyleSheet(f"color:{theme.DANGER};")
         lay.addWidget(self.lbl_err)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        bb.button(QDialogButtonBox.Ok).setText(tr("สร้างด่าน"))
-        bb.button(QDialogButtonBox.Ok).setObjectName("Primary")
+        self.b_ok = bb.button(QDialogButtonBox.Ok)
+        self.b_ok.setText(tr("สร้างด่าน"))
+        self.b_ok.setObjectName("Primary")
         bb.button(QDialogButtonBox.Cancel).setText(tr("ยกเลิก"))
         bb.accepted.connect(self.finish)
         bb.rejected.connect(self.reject)
@@ -84,6 +126,66 @@ class LevelWizard(QDialog):
         i = self.cb_panel.findData(panel)
         self.cb_panel.setCurrentIndex(max(0, i))
         self._panel_changed()
+        self.methods.idToggled.connect(lambda _i, on: on and self.set_method(self._method_at(_i)))
+        self.methods.button(0).setChecked(True)
+
+    def read_task(self):
+        """อ่านโจทย์ที่พิมพ์ → ตั้งแม่แบบ/อุปกรณ์/ค่า + โจทย์ของด่าน."""
+        from ..ai.compose import read_task
+        text = self.ed_task.text().strip()
+        if not text:
+            return
+        r = read_task(text, self.rows, C.user_inputs(self.devices, self.xy_base))
+        i = self.cb_tpl.findData(r.key)
+        if i >= 0:
+            self.cb_tpl.setCurrentIndex(i)
+            self._tpl_changed()
+        for k, a in r.roles.items():
+            cb = self.roles.get(k)
+            if cb is not None and cb.findData(a) >= 0:
+                cb.setCurrentIndex(cb.findData(a))
+        for k, v in r.params.items():
+            if k in self.params:
+                self.params[k].setValue(v)
+        if not self.ed_desc.toPlainText().strip():
+            self.ed_desc.setPlainText(text)
+        ok = "<br>".join(f"✔ {x}" for x in r.notes)
+        warn = "<br>".join(f"<span style='color:#FFD43B'>⚠ {x}</span>" for x in r.unsure)
+        self.lbl_read.setText(ok + ("<br>" + warn if warn else ""))
+        self.lbl_read.setVisible(True)
+
+    def _method_at(self, i: int) -> str:
+        return METHODS[i][0]
+
+    def set_method(self, key: str):
+        """เปลี่ยนวิธีสร้าง: ซ่อนแม่แบบเมื่อไม่ใช้ · ปุ่มตกลงเปลี่ยนข้อความตามวิธี."""
+        i = next(n for n, m in enumerate(METHODS) if m[0] == key)
+        if not self.methods.button(i).isChecked():
+            self.methods.button(i).setChecked(True)
+        self.method = key
+        self.lbl_method.setText(METHODS[i][2])
+        self.g_tpl.setVisible(key == "template")
+        self.g_name.setTitle(tr("3  ชื่อและโจทย์") if key == "template" else tr("2  ชื่อและโจทย์"))
+        self.b_ok.setText(tr("⏺ เริ่มอัด") if key == "record" else tr("สร้างด่าน"))
+        if key != "template" and self.ed_title.text() == self._auto_title:
+            self._auto_title = self.auto_title()
+            self.ed_title.setText(self._auto_title)
+        elif key == "template":
+            self._tpl_changed()
+
+    def auto_title(self) -> str:
+        """ชื่ออัตโนมัติ: ชื่อผัง (ถ้ามี) + วิธี — ครูกดสร้างได้เลยไม่ต้องคิดชื่อ."""
+        p = E.resolve_panel(self.cb_panel.currentData() or "", self.folder)
+        name = ""
+        if p is not None:
+            try:
+                name = PanelDoc.load(p).name or ""
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                name = ""
+        name = name or (Path(self.cb_panel.currentData() or "").stem.replace("_", " ") if self.cb_panel.currentData() else "")
+        if self.method == "template":
+            return self.tpl.name
+        return name or tr("ด่านใหม่")
 
     @property
     def tpl(self) -> C.Template:
@@ -141,6 +243,17 @@ class LevelWizard(QDialog):
             self.params[key] = sp
 
     def finish(self):
+        if self.method != "template":
+            if not self.ed_title.text().strip():
+                self.ed_title.setText(self.auto_title())
+            if self.method == "blank":
+                d = E.new_draft(self.existing)
+                d.title = self.ed_title.text().strip()
+                d.panel = self.cb_panel.currentData() or ""
+                d.desc = self.ed_desc.toPlainText().strip()
+                C.auto_setup(d, self.devices, self.xy_base)
+                self.draft = d
+            return self.accept()
         roles = {k: cb.currentData() for k, cb in self.roles.items()}
         t = self.tpl
         if any(not v for v in roles.values()):

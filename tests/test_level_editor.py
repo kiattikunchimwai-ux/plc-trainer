@@ -79,11 +79,11 @@ def test_save_rename_duplicate_trash(lvdir):
     assert (lvdir / "01_renamed.yaml").exists() and not (lvdir / "01_self_hold.yaml").exists()
     assert list((lvdir / "_trash").glob("01_self_hold_*.yaml"))
     c = E.duplicate(d, ds)
-    assert c.id == "01_renamed_copy" and c.path is None and c.order == 15
+    assert c.id == "01_renamed_copy" and c.path is None and c.order == max(x.order for x in ds) + 1
     c.save(lvdir)
     E.trash(c.path, lvdir)
     ids = [lv.id for lv in load_all(lvdir)]
-    assert "01_renamed" in ids and "01_renamed_copy" not in ids and len(ids) == 14
+    assert "01_renamed" in ids and "01_renamed_copy" not in ids and len(ids) == len(ds)
 
 
 def test_new_hunt_draft_saves(lvdir):

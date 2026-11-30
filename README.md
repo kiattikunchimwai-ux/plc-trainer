@@ -1,4 +1,4 @@
-# PLC Trainer — Educational PLC Simulation Game
+# Logiq — Educational PLC Simulation Game
 
 **Phase 1 (ทำเสร็จแล้ว):** เชื่อมต่อ PLC, ผังอุปกรณ์แบบลากวางพร้อมกำหนด I/O เอง และกราฟเรียลไทม์ ใช้ธีมมืดแบบ AutoCAD
 
@@ -25,8 +25,8 @@
 
 ## เปิดโปรแกรม
 มีไอคอนบน Desktop 2 อัน:
-- **PLC Trainer** ใช้งานปกติ
-- **PLC Trainer (สาธิตวิธีใช้)** โปรแกรมกดปุ่มให้ดูเองทีละขั้น (ประมาณ 45 วินาที) และมีภาพแต่ละขั้นอยู่ใน `docs/images/demo_*.png`
+- **Logiq** ใช้งานปกติ
+- **Logiq (สาธิตวิธีใช้)** โปรแกรมกดปุ่มให้ดูเองทีละขั้น (ประมาณ 45 วินาที) และมีภาพแต่ละขั้นอยู่ใน `docs/images/demo_*.png`
 
 ## วิธีใช้งาน (สรุป)
 1. **เชื่อมต่อ:** ที่ Ribbon เลือกแหล่ง PLC แล้วกด **เชื่อมต่อ** ถ้าสำเร็จ ไฟ ONLINE ขวาล่างจะเป็นสีเขียว
@@ -45,6 +45,8 @@
 **ไทย:** แท็บ **Ladder** → วาดวงจร → กด **▶ รัน Ladder (F4)** (เชื่อม PLC ในตัวให้เอง) → กดปุ่มบนผังเพื่อลอง หรือ **▶ ตรวจคำตอบ** · กด **◫ ผัง+Ladder** เพื่อเห็นสองอย่างพร้อมกัน
 
 **English:** **Ladder** tab → draw → click **▶ Run ladder (F4)** (it connects the built-in PLC for you) → press buttons on the panel, or **▶ Check answer** · click **◫ Panel+ladder** to see both
+
+**Supported instructions / คำสั่งที่รองรับ:** all contacts, 16/32-bit and float compare (LDD>=, LDE>), OUT/SET/RST/PLS/PLF/FF, T/C/ST, MOV/FMOV/BMOV, INC/DEC, + − × ÷, BCD/BIN, 32-bit D-versions, K1–K8 bit groups, ZRST, ALT, CMP/ZCP, WAND/WOR/WXOR, NEG, XCH, SWAP, BSET/BRST, LIMIT, SFT/SFTL/SFTR/BSFL/BSFR, ROL/ROR, DECO/ENCO, float E+ E- E* E/ EMOV FLT INT DFLT DINT, FOR/NEXT, index Z0–Z19, CJ/CALL/RET/FEND, MC/MCR, INV/MEP/MEF — every function also has a P (pulse) form
 
 ## ห้องด่านของตัวเอง / Your own level rooms
 **ไทย**
@@ -78,7 +80,7 @@ python -m venv .venv
 1. ไปที่ Navigation → Parameter → R04CPU → **Module Parameter** → Own Node Settings แล้วตั้ง
    **Enable/Disable Online Change = "Enable All (SLMP)"** จากนั้นกด Apply
 2. กด **F4** เพื่อ Convert แล้วไปที่ **Debug → Simulation → Start Simulation**
-3. เปิด PLC Trainer เลือก "GX Simulator3 (SLMP)" ตั้ง `127.0.0.1:5511` แล้วกด **เชื่อมต่อ**
+3. เปิด Logiq เลือก "GX Simulator3 (SLMP)" ตั้ง `127.0.0.1:5511` แล้วกด **เชื่อมต่อ**
 4. ถ้าอยากเช็กการเชื่อมต่อแบบเร็วๆ ให้รัน `.\.venv\Scripts\python tools\probe_gx.py 5511`
 5. ถ้าอยากดูการสาธิตกับ GX จริง ให้รัน `.\.venv\Scripts\python -m plc_game.main --demo --backend slmp`
 
@@ -108,7 +110,7 @@ python -m venv .venv
 | Ctrl+Z / Y / C / X / V | ย้อนกลับ / ทำซ้ำ / คัดลอก / ตัด / วาง rung |
 | `;` | คอมเมนต์ของ rung |
 
-- **คำสั่งที่รองรับ:** หน้าสัมผัสทุกแบบ, เปรียบเทียบ 16/32 บิต (เช่น LDD>=), OUT/SET/RST/PLS/PLF/FF, T/C/ST, MOV/FMOV/BMOV, INC/DEC, + − × ÷, BCD/BIN, 32 บิต DMOV/DINC/DDEC/D+ D- D* D/ /DBCD/DBIN (ใช้ D, W, SD 2 ตัวติดกัน), กลุ่มบิต K1–K8 เช่น BIN K4X0 D0, CJ/CJP/JMP (JMP เฉพาะ R04), CALL/CALLP + ป้าย P0, FEND, RET/SRET (AI ยังไม่วิเคราะห์ ladder ที่กระโดด), MC/MCR, INV/MEP/MEF (คำสั่งอื่นเก็บไว้ได้แต่ไม่ให้ RUN)
+- **คำสั่งที่รองรับ:** หน้าสัมผัสทุกแบบ, เปรียบเทียบ 16/32 บิต (เช่น LDD>=), OUT/SET/RST/PLS/PLF/FF, T/C/ST, MOV/FMOV/BMOV, INC/DEC, + − × ÷, BCD/BIN, 32 บิต DMOV/DINC/DDEC/D+ D- D* D/ /DBCD/DBIN (ใช้ D, W, SD 2 ตัวติดกัน), กลุ่มบิต K1–K8 เช่น BIN K4X0 D0, CJ/CJP/JMP (JMP เฉพาะ R04), CALL/CALLP + ป้าย P0, FEND, RET/SRET (AI ยังไม่วิเคราะห์ ladder ที่กระโดด), MC/MCR, INV/MEP/MEF, ZRST, ALT, CMP/ZCP, WAND/WOR/WXOR, NEG, XCH, SWAP, BSET/BRST, LIMIT, SFT/SFTL/SFTR/BSFL/BSFR, ROL/ROR, DECO/ENCO, ทศนิยม E+ E- E* E/ EMOV FLT INT DFLT DINT (ค่าคงที่ E1.5, เปรียบเทียบ LDE>), FOR/NEXT, index Z0–Z19 (เช่น D100Z0) — ทุกคำสั่งมีแบบ P (คำสั่งอื่นเก็บไว้ได้แต่ไม่ให้ RUN)
 - **บันทึกอัตโนมัติ** ที่ `panels/ladders/<นักเรียน>/<ด่าน>.csv` · โหมดสอบเริ่มจาก ladder ว่าง และปิดการนำเข้า/ส่งออก
 - **นำเข้า/ส่งออก CSV** ของ GX Works3 ได้ (ลองนำเข้าไฟล์ที่ส่งออกกับ GX Works3 จริงแล้วทั้ง R04 และ FX5U — คำสั่งที่รุ่นนั้นไม่มี GX จะแปลงเป็น OUT SM4095)
 
@@ -119,7 +121,7 @@ python -m venv .venv
 
 ## ให้ AI อ่าน ladder (CSV จาก GX Works3)
 1. GX Works3: เปิดหน้า ladder ที่ Convert แล้ว → **Edit → Export to File…** → **Yes** → **Save** (CSV แบบ tab)
-2. PLC Trainer: เปิดด่าน → **📄 เลือก CSV ladder** → กด **▶ ตรวจคำตอบ**
+2. Logiq: เปิดด่าน → **📄 เลือก CSV ladder** → กด **▶ ตรวจคำตอบ**
 3. ถ้าแก้ ladder ให้ Write ลง PLC และ Export ทับไฟล์เดิม โปรแกรมอ่านใหม่ให้เองก่อนตรวจ
 
 - CSV ไม่ตรงกับโปรแกรมใน PLC จะถูกเตือนและไม่สรุปสาเหตุ · จำไฟล์แยกตามนักเรียนและด่าน · ปิดในโหมดสอบ
@@ -138,7 +140,7 @@ plc_game/
   ui/panel/  items.py · view.py · library_dock.py · properties_dock.py
 panels/  default.plcpanel (ผังตัวอย่าง)
 tests/   test_device.py · test_mock_client.py · test_panel_model.py
-docs/    plan-phase1.md · คู่มือตั้งค่า_GX_Simulator3.pdf · คู่มือการใช้งาน_PLC_Trainer.pdf
+docs/    plan-phase1.md · คู่มือตั้งค่า_GX_Simulator3.pdf · คู่มือการใช้งาน_Logiq.pdf
 tools/   make_user_manual_pdf.py (สร้างคู่มือ) · capture_manual_shots.py (ถ่ายภาพประกอบใหม่)
 ```
 

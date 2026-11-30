@@ -17,10 +17,10 @@ from .catalog import CATALOG
 from .iolist import rows as io_rows
 from .model import DeviceSpec
 
-SENSOR3 = {"sensor", "encoder", "light_curtain", "barcode", "level_tx"}
+SENSOR3 = {"sensor", "encoder", "light_curtain", "barcode", "level_tx", "tacho"}
 LAMP = {"lamp", "tower", "traffic"}
 CONTACTOR = {"motor", "motor_rev", "motor_yd", "conveyor", "compressor", "tank", "vfd", "axis", "servo", "pick_place"}
-COIL = {"valve", "cylinder", "pusher", "contactor", "timer_relay", "load_cell", "oven",
+COIL = {"valve", "cylinder", "pusher", "contactor", "pvalve", "timer_relay", "load_cell", "oven", "iot_node",
         "relay", "latch_relay", "ssr", "safety_relay", "vacuum", "dc_motor", "stepper"}
 SYM_TH = {"no": tr("หน้าสัมผัส NO"), "nc": tr("หน้าสัมผัส NC"), "sensor": tr("เซนเซอร์ 3 สาย"), "lamp": tr("หลอดไฟ"),
           "buzzer": tr("ออด"), "coil": tr("คอยล์/โซลินอยด์"), "contactor": tr("คอยล์คอนแทคเตอร์ → มอเตอร์")}
@@ -70,7 +70,7 @@ def _sym_in(spec: DeviceSpec, prop: str, contact: str) -> str:
 def _sym_out(kind: str, prop: str) -> str:
     if kind == "buzzer" or prop == "addr_buzzer":
         return "buzzer"
-    if kind in LAMP:
+    if kind in LAMP or prop == "addr_lamp":
         return "lamp"
     if kind in CONTACTOR and prop in ("address", "addr_rev", "addr_drain", "addr_right", "addr_star", "addr_delta"):
         return "contactor" if not (kind == "tank" and prop == "addr_drain") else "coil"

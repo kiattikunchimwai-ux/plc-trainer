@@ -14,6 +14,7 @@ from ...panel.model import DeviceSpec, PanelDoc, conflicts, validate_address
 from .. import theme
 from .items import ConveyorItem, DeviceItem, InputItem, SensorItem, WorkpieceItem, make_item
 from .inline_edit import InlineTools
+from .wire_layer import WireTools
 from .items_ext import PusherItem
 
 MIME = "application/x-plc-device"
@@ -33,6 +34,13 @@ class PanelScene(QGraphicsScene):
 
     def item_moved(self):
         self.owner._schedule_changed()
+        if self.owner.wires:
+            self.owner.refresh_wire_routes()
+
+    def drawForeground(self, p: QPainter, rect: QRectF):
+        o = self.owner
+        if o.wired or o.wire_mode or o.meter_mode:
+            o.draw_wire_overlay(p, rect)
 
     def drawBackground(self, p: QPainter, rect: QRectF):
         p.fillRect(rect, QColor(theme.BG_CANVAS))
@@ -73,7 +81,7 @@ class SnapshotCommand(QUndoCommand):
         self.view._restore(self.before)
 
 
-class PanelView(InlineTools, QGraphicsView):
+class PanelView(InlineTools, WireTools, QGraphicsView):
     changed = Signal()
     props_requested = Signal()            # แถบลอย ⚙ → เปิดแผงคุณสมบัติ
     request_write = Signal(str, int)
@@ -100,6 +108,8 @@ class PanelView(InlineTools, QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.items_by_id: dict[str, DeviceItem] = {}
+        self._init_wires()
+        self._last_snap: dict = {}
         self._init_inline()
         self.doc_name = tr("ผังใหม่")
         self._pan = None
@@ -137,6 +147,7 @@ class PanelView(InlineTools, QGraphicsView):
         self.doc_name = doc.name
         for spec in doc.devices:
             self._add_item(make_item(spec))
+        self.set_wires(doc.wires)
         self.refresh_validation()
 
     def load_doc(self, doc: PanelDoc):
@@ -148,7 +159,8 @@ class PanelView(InlineTools, QGraphicsView):
         self.changed.emit()
 
     def to_doc(self) -> PanelDoc:
-        return PanelDoc(name=self.doc_name, devices=[it.spec for it in self.items_by_id.values()])
+        return PanelDoc(name=self.doc_name, devices=[it.spec for it in self.items_by_id.values()],
+                        wires=[dict(w) for w in self.wires])
 
     # ================= undo / redo =================
     def commit(self, text: str):
@@ -227,6 +239,7 @@ class PanelView(InlineTools, QGraphicsView):
         g = self.sc.snap or 1
         spec = DeviceSpec.new(kind, round(scene_pos.x() / g) * g, round(scene_pos.y() / g) * g)
         self._suggest_inputs(spec)
+        self._suggest_output(spec)
         if CATALOG[kind].io == "in":
             spec.props["key"] = self._suggest_key()
         item = self._add_item(make_item(spec))
@@ -238,6 +251,51 @@ class PanelView(InlineTools, QGraphicsView):
         self.commit(tr("วาง {0}", CATALOG[kind].name))
         self.changed.emit()
         return item
+
+    def add_kit(self, key: str, scene_pos: QPointF | None = None) -> list[DeviceItem]:
+        """วางกลุ่มอุปกรณ์สำเร็จ: Y ที่ใช้ร่วมกันในชุดเลื่อนไปเลขว่างด้วยกัน, X เลื่อนทีละตัว, ลิงก์ชี้ตัวใหม่."""
+        from ...panel import kits
+        from ...plc.device import parse_device
+        if scene_pos is None:
+            scene_pos = self.mapToScene(self.viewport().rect().center())
+        specs = kits.build(key)
+        g = self.sc.snap or 1
+        ox, oy = round(scene_pos.x() / g) * g, round(scene_pos.y() / g) * g
+        used = {a.upper() for it in self.items_by_id.values() for _, io, a in it.spec.all_io() if io == "out" and a}
+        remap: dict[str, str] = {}
+        for spec in specs:                               # Y ของชุด → Y ว่างถัดไป (คงการใช้ร่วมกันไว้)
+            for s in CATALOG[spec.kind].slots():
+                a = str(spec.props.get(s.prop, "") or "").upper()
+                if s.io != "out" or not a or not a.startswith("Y") or s.prop == "addr_motor":
+                    continue
+                if a not in remap:
+                    d = parse_device(a, self.xy_base)
+                    cand = d
+                    i = 0
+                    while cand.name in used and i < 256:
+                        i += 1
+                        cand = d.offset(i)
+                    remap[a] = cand.name
+                    used.add(cand.name)
+        for spec in specs:
+            spec.x += ox
+            spec.y += oy
+            for s in CATALOG[spec.kind].slots():
+                a = str(spec.props.get(s.prop, "") or "").upper()
+                if a in remap and (s.io == "out"):
+                    spec.props[s.prop] = remap[a]
+            self._suggest_inputs(spec)
+            if CATALOG[spec.kind].io == "in":
+                spec.props["key"] = self._suggest_key()
+        self.sc.clearSelection()
+        out = [self._add_item(make_item(spec)) for spec in specs]
+        for it in out:
+            it.setSelected(not self.sc.run_mode)
+        self.refresh_validation()
+        self.status.emit(tr("วางชุด {0} ({1} ชิ้น)", kits.KITS[key].name, len(out)))
+        self.commit(tr("วางชุด {0}", kits.KITS[key].name))
+        self.changed.emit()
+        return out
 
     def _used_inputs(self) -> set[str]:
         return {a.upper() for it in self.items_by_id.values() for _, io, a in it.spec.all_io() if io in IN_KINDS and a}
@@ -263,6 +321,27 @@ class PanelView(InlineTools, QGraphicsView):
                     used.add(cand)
                     break
 
+    def _suggest_output(self, spec: DeviceSpec):
+        """Output หลัก (Y) ที่ซ้ำกับอุปกรณ์ที่มีอยู่ → เลื่อนไปเลขถัดไปที่ยังว่าง (ต่อขนานกันได้ ถ้าตั้งเองภายหลัง)."""
+        from ...plc.device import parse_device
+        info = CATALOG[spec.kind]
+        if info.io != "out":
+            return
+        used = {a.upper() for it in self.items_by_id.values() for _, io, a in it.spec.all_io() if io == "out" and a}
+        cur = str(spec.props.get("address", "") or "")
+        try:
+            d = parse_device(cur, self.xy_base)
+        except ValueError:
+            return
+        if d.kind != "Y" or d.name not in used:
+            return
+        mine = {str(spec.props.get(s.prop, "") or "").upper() for s in info.extra_io if s.io == "out"}
+        for i in range(1, 256):
+            cand = d.offset(i).name
+            if cand not in used and cand not in mine:
+                spec.props["address"] = cand
+                return
+
     def _suggest_key(self) -> str:
         used = {it.key for it in self.items_by_id.values()}
         return next((k for k in HOTKEYS if k not in used), "")
@@ -273,10 +352,14 @@ class PanelView(InlineTools, QGraphicsView):
     def remove_selected(self):
         if self.sc.run_mode:
             return
+        if self.wire_mode:
+            self.remove_wires([w for w in self.wire_items if w.isSelected()])
+            return
         sel = self.selected_items()
         for it in sel:
             self._remove_item(it)
         if sel:
+            self.prune_wires()
             self.refresh_validation()
             self.commit(tr("ลบ {0} ชิ้น", len(sel)))
             self.changed.emit()
@@ -369,6 +452,10 @@ class PanelView(InlineTools, QGraphicsView):
             it.setSelected(True)
 
     def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape and getattr(self, "_pick_cb", None) is not None:
+            self.cancel_pick()
+            e.accept()
+            return
         steps = {Qt.Key_Left: (-1, 0), Qt.Key_Right: (1, 0), Qt.Key_Up: (0, -1), Qt.Key_Down: (0, 1)}
         if e.key() in steps and not self.sc.run_mode:
             sx, sy = steps[e.key()]
@@ -463,6 +550,10 @@ class PanelView(InlineTools, QGraphicsView):
     def set_run_mode(self, run: bool):
         self.flush_commit()
         self.sc.run_mode = run
+        if run and self.wire_mode:
+            self.set_wire_mode(False)
+        if not run and self.meter_mode:
+            self.set_meter_mode(False)
         if run:
             self.sc.clearSelection()
         self.release_all_keys()
@@ -473,17 +564,24 @@ class PanelView(InlineTools, QGraphicsView):
 
     def addresses(self) -> list[str]:
         """address ทั้งหมดที่ถูกต้องในผัง (ใช้กำหนดว่าจะอ่านอะไรจาก PLC)."""
-        return sorted({a for it in self.items_by_id.values() for s in it.info.slots() if (a := it.addr_of(s.prop))})
+        out = {a for it in self.items_by_id.values() for s in it.info.slots() if (a := it.addr_of(s.prop))}
+        for it in self.items_by_id.values():
+            if it.spec.kind == "plc" and self.wired:
+                out.update(it.y_names())           # โหมดเดินสาย: ตัว PLC อ่าน Y ทุกขา
+        return sorted(out)
 
     def input_states(self) -> list[tuple[str, int, bool]]:
         """ค่าปัจจุบันของทุก Input ในผัง: [(address, ค่า, เป็น word)] — เขียนลง PLC ตอนเชื่อมต่อ."""
-        return [s for it in self.items_by_id.values() for s in it.input_signals()]
+        return [s for it in self.items_by_id.values() for s in it.input_signals()
+                if not (getattr(it, "wired", False) and s[0] == it.addr)]
 
     def apply_snapshot(self, snap: dict):
         stamp = None
+        self._last_snap = snap
         for it in self.items_by_id.values():
             before = it.state_text()
-            it.apply_snapshot(snap)
+            it.apply_snapshot(self._wired_snap(it, snap) if getattr(it, "wired", False)
+                              and not isinstance(it, InputItem) else snap)
             if it.state_text() != before:
                 stamp = stamp or time.strftime("%H:%M:%S")
                 it.last_change = stamp
@@ -630,6 +728,16 @@ class PanelView(InlineTools, QGraphicsView):
         self.step(dt)
         self.floatbar.refresh()
 
+    def power_cut_reason(self, addrs: set[str], who=None) -> str:
+        """ไฟกำลังของมอเตอร์ที่ใช้ address เหล่านี้ถูกตัดโดยอุปกรณ์ป้องกันตัวไหน (OL ต่อตรง / เบรกเกอร์ / ฟิวส์)."""
+        for it in self.items_by_id.values():
+            f = getattr(it, "cuts", None)
+            if it is not who and f is not None:
+                r = f(addrs)
+                if r:
+                    return r
+        return ""
+
     def step(self, dt: float):
         """จำลองอุปกรณ์ไปข้างหน้า dt วินาที (เรียกเองได้ใน test ด้วยนาฬิกาจำลอง)."""
         for it in list(self.items_by_id.values()):
@@ -649,6 +757,8 @@ class PanelView(InlineTools, QGraphicsView):
                 it.set_detected(any(it.sees(wp) and wp.sceneBoundingRect().intersects(beam) for wp in parts))
             elif hasattr(it, "detect_parts"):          # ม่านแสง / เครื่องอ่านบาร์โค้ด
                 it.detect_parts(parts)
+        if self.wires or self.wired:
+            self.solve_wires()
 
     def find_device(self, dev_id: str):
         return self.items_by_id.get(dev_id)
@@ -684,11 +794,50 @@ class PanelView(InlineTools, QGraphicsView):
         if 0.2 < s < 4:
             self.scale(f, f)
 
+    # ---------- คลิกเลือกอุปกรณ์ให้หน้าต่างอื่น (ตัวสร้างเงื่อนไขด่าน) ----------
+    def begin_pick(self, callback) -> None:
+        """คลิกอุปกรณ์ครั้งถัดไป = ส่ง address หลักให้ callback (ไม่กดอุปกรณ์จริง) · Esc = ยกเลิก."""
+        self._pick_cb = callback
+        self.viewport().setCursor(Qt.CrossCursor)
+        self.status.emit(tr("🎯 คลิกอุปกรณ์บนผังเพื่อเลือก (Esc = ยกเลิก)"))
+
+    def cancel_pick(self) -> None:
+        if getattr(self, "_pick_cb", None) is not None:
+            self._pick_cb = None
+            self.viewport().unsetCursor()
+            self.status.emit(tr("ยกเลิกการเลือกอุปกรณ์"))
+
+    def pick_item(self, item) -> str:
+        """ส่ง address ของอุปกรณ์ให้ตัวที่ขอเลือก — คืน address ("" ถ้าอุปกรณ์ไม่มี address)."""
+        cb = getattr(self, "_pick_cb", None)
+        if cb is None or item is None:
+            return ""
+        addrs = [a for _, _, a in item.spec.all_io() if a]
+        if not addrs:
+            self.status.emit(tr("อุปกรณ์นี้ไม่มี address — เลือกตัวอื่น"))
+            return ""
+        self._pick_cb = None
+        self.viewport().unsetCursor()
+        a = addrs[0].upper()
+        self.status.emit(tr("🎯 เลือก {0} ({1})", item.shown_label, a))
+        cb(a)
+        return a
+
     def mousePressEvent(self, e):
+        if getattr(self, "_pick_cb", None) is not None and e.button() == Qt.LeftButton:
+            it = self.itemAt(e.position().toPoint())
+            while it is not None and not isinstance(it, DeviceItem):
+                it = it.parentItem()
+            self.pick_item(it)
+            e.accept()
+            return
         if e.button() == Qt.MiddleButton:
             self._pan = e.position()
             self._auto_fit = False
             self.viewport().setCursor(Qt.ClosedHandCursor)
+            e.accept()
+            return
+        if self.wire_press(e):
             e.accept()
             return
         if self.input_locked and self.sc.run_mode:       # กำลังตรวจด่าน: ห้ามแทรก input
@@ -704,8 +853,14 @@ class PanelView(InlineTools, QGraphicsView):
             self.translate_view(d)
             e.accept()
             return
-        sp = self.mapToScene(e.position().toPoint())
-        self.status.emit(f"X = {sp.x():.0f}   Y = {-sp.y():.0f}")
+        if self.wire_mode or self.meter_mode:
+            self.wire_move(e)
+            if self._wire_from or self._wire_drag is not None:
+                e.accept()
+                return
+        else:
+            sp = self.mapToScene(e.position().toPoint())
+            self.status.emit(f"X = {sp.x():.0f}   Y = {-sp.y():.0f}")
         super().mouseMoveEvent(e)
 
     def translate_view(self, d):
@@ -719,8 +874,11 @@ class PanelView(InlineTools, QGraphicsView):
             self.viewport().unsetCursor()
             e.accept()
             return
+        if self.wire_release(e):
+            e.accept()
+            return
         super().mouseReleaseEvent(e)
-        if e.button() == Qt.LeftButton and not self.sc.run_mode:
+        if e.button() == Qt.LeftButton and not self.sc.run_mode and not self.wire_mode:
             self.commit(tr("ย้ายอุปกรณ์"))       # ลากย้ายเสร็จ = 1 ขั้น Undo
 
     def mouseDoubleClickEvent(self, e):
@@ -747,6 +905,8 @@ class PanelView(InlineTools, QGraphicsView):
         return None
 
     def contextMenuEvent(self, e):
+        if self.wire_context(e):
+            return
         if self.sc.run_mode:
             m = QMenu(self)
             item = self._item_at(e.pos())
@@ -826,7 +986,7 @@ class PanelView(InlineTools, QGraphicsView):
         """นำมาไว้หน้าสุด / ส่งไปหลังสุด (ลำดับในไฟล์ = ลำดับการวาด)."""
         specs = [it.spec for it in self.items_by_id.values() if it is not item]
         specs = specs + [item.spec] if front else [item.spec] + specs
-        self._build(PanelDoc(name=self.doc_name, devices=specs))
+        self._build(PanelDoc(name=self.doc_name, devices=specs, wires=self.wires))
         self.commit(tr("จัดลำดับ"))
         self.changed.emit()
 
@@ -842,7 +1002,9 @@ class PanelView(InlineTools, QGraphicsView):
     def dropEvent(self, e):
         if e.mimeData().hasFormat(MIME):
             kind = bytes(e.mimeData().data(MIME)).decode()
-            if kind in CATALOG:
+            if kind.startswith("kit:"):
+                self.add_kit(kind[4:], self.mapToScene(e.position().toPoint()))
+            elif kind in CATALOG:
                 if self.sc.run_mode:
                     self.status.emit(tr("สลับเป็นโหมดแก้ไข (EDIT) เพื่อจัดผัง"))
                 it = self.add_device(kind, self.mapToScene(e.position().toPoint()))

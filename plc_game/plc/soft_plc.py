@@ -122,6 +122,14 @@ class SoftPLC(MockPLC):
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(1.0)
 
+    def modify(self, name: str, value: int) -> bool:
+        """แก้ค่าอุปกรณ์ตอน monitor แบบ Modify Value ของ GX: เขียนครั้งเดียว ladder/ผังเขียนทับได้ตามปกติ."""
+        with self._lock:
+            if self._rt is None or self.state != RUN:
+                return False
+            self._rt.mem[name] = int(value)
+            return True
+
     # ---------- monitor ----------
     def monitor(self) -> dict:
         """สำเนาสถานะสำหรับวาดหน้าจอ: cv/cond = ค่าหน้าสัมผัส/เงื่อนไขต่อลำดับคำสั่งใน scan ล่าสุด."""

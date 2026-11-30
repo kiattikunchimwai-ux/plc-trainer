@@ -39,8 +39,51 @@ PRESETS: dict[str, list[tuple[str, dict]]] = {
     "overload": [
         (tr("OL 1.0–1.6 A Class 10 (ตั้ง 1.1 A)"), {"ir_a": 1.1, "trip_class": "10", "reset": "manual"}),
         (tr("OL 1.6–2.5 A Class 10 (ตั้ง 1.9 A)"), {"ir_a": 1.9, "trip_class": "10", "reset": "manual"}),
+        (tr("OL 1.6–2.5 A ต่อ 95-96 ตัดคอยล์ (งานจริง)"), {"ir_a": 1.9, "trip_class": "10", "reset": "manual",
+                                                       "hardwire": "on"}),
         (tr("OL 4–6 A Class 10 (ตั้ง 4.9 A)"), {"ir_a": 4.9, "trip_class": "10", "reset": "manual"}),
         (tr("OL 12–18 A Class 20 (ตั้ง 15 A)"), {"ir_a": 15.0, "trip_class": "20", "reset": "manual"}),
+    ],
+    "lit_button": [
+        (tr("ปุ่มมีไฟ ติดค้าง"), {"blink": "steady"}),
+        (tr("ปุ่มมีไฟ กะพริบ (รอให้กด Reset)"), {"blink": "blink"}),
+    ],
+    "psu": [
+        (tr("SMPS 24 VDC 2.5 A (60 W)"), {"rated_a": 2.5, "load_a": 1.2}),
+        (tr("SMPS 24 VDC 5 A (120 W)"), {"rated_a": 5.0, "load_a": 2.0}),
+        (tr("SMPS 24 VDC 1 A โหลดเกิน (ไฟเลี้ยงไม่พอ)"), {"rated_a": 1.0, "load_a": 1.6}),
+    ],
+    "pvalve": [
+        (tr("5/2 โซลินอยด์เดียว สปริงคืน"), {"ways": "5_2", "act_a": "sol", "ret": "spring"}),
+        (tr("5/2 โซลินอยด์คู่ (ค้างตำแหน่ง)"), {"ways": "5_2", "act_a": "sol", "ret": "sol"}),
+        (tr("5/3 กลางปิด โซลินอยด์คู่"), {"ways": "5_3c", "act_a": "sol", "ret": "sol"}),
+        (tr("3/2 ปุ่มกด สปริงคืน (ส่งสัญญาณลม)"), {"ways": "3_2", "act_a": "push", "ret": "spring"}),
+        (tr("3/2 ลูกกลิ้ง สปริงคืน"), {"ways": "3_2", "act_a": "roller", "ret": "spring"}),
+        (tr("5/2 ลมสั่งสองฝั่ง (ค้างตำแหน่ง)"), {"ways": "5_2", "act_a": "pilot", "ret": "pilot"}),
+        (tr("5/2 คันโยกมือ ค้างตำแหน่ง"), {"ways": "5_2", "act_a": "lever", "ret": "detent"}),
+        (tr("3/2 เหยียบ สปริงคืน"), {"ways": "3_2", "act_a": "pedal", "ret": "spring"}),
+    ],
+    "logic_valve": [
+        (tr("AND two-pressure (สองมือ)"), {"mode": "and"}),
+        (tr("OR shuttle (สั่งได้สองจุด)"), {"mode": "or"}),
+    ],
+    "delay_valve": [
+        (tr("หน่วง 2 s ปกติปิด"), {"delay_s": 2.0, "normally": "no"}),
+        (tr("หน่วง 5 s ปกติจ่าย"), {"delay_s": 5.0, "normally": "nc"}),
+    ],
+    "frl": [
+        (tr("FRL ปรับ 6 bar"), {"set_bar": 6.0}),
+        (tr("FRL ปรับ 3 bar (แรงดันน้อย)"), {"set_bar": 3.0}),
+    ],
+    "flow_valve": [
+        (tr("ปรับความเร็ว 50% ทั้งสองทิศ"), {"open_pct": 50, "dir": "both"}),
+        (tr("ปรับความเร็วยื่นช้า 20% (meter-out)"), {"open_pct": 20, "dir": "ext"}),
+    ],
+    "breaker": [
+        (tr("MPCB 1.6–2.5 A (มอเตอร์ 0.75 kW)"), {"brk_type": "mpcb", "rating_a": 2.0}),
+        (tr("MPCB 4–6.3 A (มอเตอร์ 2.2 kW)"), {"brk_type": "mpcb", "rating_a": 5.0}),
+        (tr("MCB 3P 20 A curve D"), {"brk_type": "mccb", "rating_a": 20.0, "curve": "D"}),
+        (tr("ฟิวส์ gG 6 A"), {"brk_type": "fuse", "rating_a": 6.0}),
     ],
     "contactor": [
         (tr("คอนแทคเตอร์ 9 A คอยล์ 24 VDC"), {"coil": "24vdc", "pickup_ms": 25}),
@@ -73,9 +116,17 @@ PRESETS: dict[str, list[tuple[str, dict]]] = {
         (tr("ถัง 50 L + ปั๊ม 20 L/min (เต็มเร็ว)"), {"rate_mode": "spec", "volume_l": 50, "pump_lpm": 20,
                                                 "drain_lpm": 12}),
     ],
+    "tacho": [
+        (tr("เฝ้ารอบสายพาน: เตือนต่ำกว่า 300 rpm (หน่วงสตาร์ท 2 s)"), {"low_rpm": 300, "high_rpm": 0,
+                                                                   "start_delay_s": 2, "filter_ms": 200}),
+        (tr("ป้องกันรอบเกิน 1600 rpm (มอเตอร์ 4 ขั้ว + อินเวอร์เตอร์)"), {"low_rpm": 0, "high_rpm": 1600,
+                                                                         "start_delay_s": 0, "filter_ms": 100}),
+    ],
     "encoder": [
         (tr("เอนโค้ดเดอร์ 100 PPR ล้อวัด Ø50 mm"), {"ppr": 100, "wheel_mm": 50}),
         (tr("เอนโค้ดเดอร์ 10 PPR ล้อวัด Ø100 mm (PLC อ่านทัน)"), {"ppr": 10, "wheel_mm": 100}),
+        (tr("ติดเพลามอเตอร์ 360 PPR + ตัวนับเร็ว (E6B2-CWZ6C)"), {"ppr": 360}),
+        (tr("ติดเพลามอเตอร์ 1000 PPR (วัดตำแหน่งละเอียด)"), {"ppr": 1000}),
     ],
     "vfd": [
         (tr("อินเวอร์เตอร์ 0.75 kW เร่ง 3 s ลด 3 s"), {"ramp_s": 3.0, "decel_s": 3.0, "max_hz": 60, "motor_rpm": 1450}),
@@ -183,6 +234,14 @@ PRESETS: dict[str, list[tuple[str, dict]]] = {
         (tr("เซฟตี้รีเลย์ 2 ช่อง Auto reset (ประตู guard)"), {"reset_mode": "auto"}),
     ],
 }
+PRESETS["iot_sensor"] = [
+    (tr("ห้องเย็น 4 °C (ส่งทุก 5 s)"), {"base_c": 4.0, "swing_c": 1.5, "period_s": 120, "hum_pct": 85, "interval_s": 5.0}),
+    (tr("โรงเรือนเพาะปลูก 30 °C ±6"), {"base_c": 30.0, "swing_c": 6.0, "period_s": 60, "hum_pct": 70, "interval_s": 2.0}),
+]
+PRESETS["iot_node"] = [
+    (tr("ESP32 ใน LAN (หน่วง 100 ms)"), {"latency_ms": 100}),
+    (tr("ESP32 ผ่านคลาวด์ (หน่วง 800 ms)"), {"latency_ms": 800}),
+]
 PRESETS["motor_rev"] = PRESETS["motor"]
 
 

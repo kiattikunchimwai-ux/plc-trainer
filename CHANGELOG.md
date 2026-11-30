@@ -9,6 +9,32 @@
 - First bullet is the short note shown in the About dialog
 -->
 
+## 1.2.0 — 2026-12-01
+### th
+- ชื่อใหม่ Logiq · เดินสายไฟจริงบนผัง (ไฟ DC / 1 เฟส / 3 เฟส) · อุปกรณ์ตามยี่ห้อ · IoT · ส่งออก Excel/PDF · อัปเดตในโปรแกรมได้
+- ชื่อและโลโก้ใหม่ Logiq (Control Lab) — ผัง ด่าน และคะแนนจากรุ่นเดิมย้ายมาให้เอง
+- ดาวน์โหลดได้ทั้งตัวติดตั้ง (Setup.exe) และไฟล์เดียว (portable.exe) · มีเวอร์ชันใหม่ขึ้นปุ่ม ⬆ กดอัปเดตในโปรแกรมได้เลย
+- เดินสายไฟ: ปุ่ม 🔌 เดินสาย อยู่ที่แท็บหน้าแรก ลากจากขั้วไปขั้ว ผังทำงานตามสายจริง · ลากปรับแนวสายได้ คลิกขวาเพิ่มมุมหัก/จัดแนวอัตโนมัติ · 📟 มัลติมิเตอร์วัด 24 / 220 / 380 V
+- แหล่งจ่ายไฟใหม่: DC ปรับแรงดัน 5/12/24 V, 1 เฟส 220 V, 3 เฟส 380 V · ตัว PLC เลือกรุ่นได้ FX5U, FX3U, Q, S7-1200, CP1E, M221
+- ไฟกำลัง 3 เฟส: เบรกเกอร์ → คอนแทคเตอร์ → โอเวอร์โหลด → มอเตอร์ U V W · สลับเฟส = หมุนกลับ · ขาดเฟส · เฟสชนเฟส/L ชน N เบรกเกอร์ทริป · ผังตัวอย่างกลับทางมอเตอร์ 3 เฟส
+- อุปกรณ์เลือกยี่ห้อ Mitsubishi / Schneider / Siemens / Omron ได้ (หน้าตาและรุ่นตามของจริง) · เครื่องวัดรอบมอเตอร์ · เอ็นโค้ดเดอร์ผูกกับเพลามอเตอร์
+- นิวเมติก/ไฟฟ้าเพิ่ม, โอเวอร์โหลดและลัดวงจรสมจริงขึ้น, คำสั่ง GX เพิ่ม, ด่านใหม่ 15 (เรือนกระจก IoT) และ 16 (เดินสาย)
+- เชื่อม PLC: เลือกรุ่น FX5U / FX3U / Q / iQ-R ตั้งค่าให้เอง · ต่อ GX Simulator2 (GX Works2, FX3U/FX3G) ได้ในตัวทันที ไม่ต้องลงโปรแกรมเพิ่ม (หรือผ่าน MX Component) · อ่าน/เขียน CSV ของ GX Works2
+- IoT: แดชบอร์ดมือถือ (สแกน QR), Modbus TCP, MQTT · ส่งออก: ค่าตอนรัน, ladder, ตาราง I/O, BOM, รายงานนักเรียน เป็น Excel/PDF
+- AI ใบ้ทีละขั้น และหน้าแรกใหม่ · คู่มือการใช้งานอัปเดตครบทุกฟีเจอร์
+### en
+- New name Logiq · real wiring on the panel (DC / single-phase / 3-phase) · branded devices · IoT · Excel/PDF export · in-app updates
+- New name and logo Logiq (Control Lab) — panels, levels and scores from the old version are moved over automatically
+- Download as an installer (Setup.exe) or a single file (portable.exe) · When a new version is out, press ⬆ to update inside the program
+- Wiring: the 🔌 Wiring button is on the Home tab; drag terminal to terminal and the panel follows the real wires · Drag wires to re-route them, right-click to add a bend / auto-route · 📟 Multimeter reads 24 / 220 / 380 V
+- New supplies: adjustable DC 5/12/24 V, single-phase 220 V, 3-phase 380 V · PLC models FX5U, FX3U, Q, S7-1200, CP1E, M221
+- 3-phase power: breaker → contactor → overload → motor U V W · swapping phases reverses · lost phase · phase-to-phase / L-to-N shorts trip the breaker · 3-phase reversing example panel
+- Devices in Mitsubishi / Schneider / Siemens / Omron styles (real look and model names) · motor tachometer · encoder linked to the motor shaft
+- More pneumatic/electrical devices, more realistic overload and short circuits, more GX instructions, new levels 15 (IoT greenhouse) and 16 (wiring)
+- PLC connection: pick FX5U / FX3U / Q / iQ-R and settings are filled in · connect to GX Simulator2 (GX Works2, FX3U/FX3G) built in, nothing extra to install (or via MX Component) · GX Works2 CSV import/export
+- IoT: phone dashboard (scan a QR code), Modbus TCP, MQTT · Export: run recordings, ladder, I/O list, BOM and student reports to Excel/PDF
+- Step-by-step AI hints and a new home page · User manual updated for every feature
+
 ## 1.1.0 — 2026-11-25
 ### th
 - สร้างห้องด่านของตัวเองได้หลายห้อง แยกจากด่านมาตรฐาน (แก้ไม่ได้ แต่ทำสำเนาไปแก้ได้) คะแนนไม่ปนกัน ส่งต่อเป็นไฟล์ .plcroom

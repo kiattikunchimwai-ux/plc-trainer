@@ -7,7 +7,8 @@
 ตัวเลือก: --skip-build (ใช้ dist\\ ที่ build ไว้แล้ว — ต้องมี update_url ตรงกัน), --out <โฟลเดอร์> (ค่าเริ่มต้น release\\)
 
 ผลลัพธ์ใน release\\v<ver>\\ :
-    PLCTrainer-<ver>-win64.zip · version.json · SHA256SUMS.txt · RELEASE_NOTES.md
+    Logiq-<ver>-win64.zip · Logiq-<ver>-setup.exe · Logiq-<ver>-portable.exe
+    version.json · SHA256SUMS.txt · RELEASE_NOTES.md
 และ release\\repo\\README.md (หน้าแรกของ repo สาธารณะที่มีแค่ไฟล์แจก)
 ขั้นตอนอัปโหลด: docs\\release_guide.md
 """
@@ -30,7 +31,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from plc_game import __version__  # noqa: E402
 from plc_game.update import REPO_RE, github_update_url  # noqa: E402
 
-NAME = "PLCTrainer"
+NAME = "Logiq"
 CONFIG = ROOT / "plc_game" / "config.yaml"
 HASHES = ROOT / "plc_game" / "shipped_hashes.json"
 CHANGELOG = ROOT / "CHANGELOG.md"
@@ -86,19 +87,39 @@ def first_bullet(md: str) -> str:
     return md.strip().splitlines()[0][:300] if md.strip() else ""
 
 
+def asset_entry(repo: str, version: str, file: str, sha: str, size: int) -> dict:
+    """ไฟล์ที่โปรแกรมโหลดไปอัปเดตเองได้ (ลิงก์ตรงของ GitHub Releases)."""
+    return {"file": file, "url": f"https://github.com/{repo}/releases/download/v{version}/{file}",
+            "sha256": sha, "size": size}
+
+
 def version_json(version: str, repo: str, date: str, notes_th: str, notes_en: str,
-                 zip_name: str, sha: str, size: int) -> dict:
-    return {"version": version,
-            "url": f"https://github.com/{repo}/releases/tag/v{version}",
-            "notes": first_bullet(notes_th), "notes_en": first_bullet(notes_en),
-            "date": date, "file": zip_name, "sha256": sha, "size": size}
+                 zip_name: str, sha: str, size: int, assets: dict | None = None) -> dict:
+    """ช่อง file/sha256/size ชั้นบน = zip (รุ่นเก่าอ่าน) · assets = {"installer"/"portable": (ชื่อไฟล์, sha, size)}."""
+    out = {"version": version,
+           "url": f"https://github.com/{repo}/releases/tag/v{version}",
+           "notes": first_bullet(notes_th), "notes_en": first_bullet(notes_en),
+           "date": date, "file": zip_name, "sha256": sha, "size": size}
+    for kind, (file, a_sha, a_size) in (assets or {}).items():
+        out[kind] = asset_entry(repo, version, file, a_sha, a_size)
+    return out
 
 
-def release_notes(version: str, repo: str, notes_th: str, notes_en: str, zip_name: str, sha: str) -> str:
-    dl = f"https://github.com/{repo}/releases/download/v{version}/{zip_name}"
-    return (f"## PLC Trainer v{version}\n\n"
-            f"**ดาวน์โหลด / Download:** [{zip_name}]({dl}) — Windows 10/11 64-bit\n\n"
-            "แตกไฟล์ zip แล้วดับเบิลคลิก `PLCTrainer.exe` · Unzip and double-click `PLCTrainer.exe`\n\n"
+def release_notes(version: str, repo: str, notes_th: str, notes_en: str, zip_name: str, sha: str,
+                  extra: dict | None = None) -> str:
+    """extra = {"installer"/"portable": ชื่อไฟล์} — แสดงลิงก์โหลดทุกแบบ."""
+    base = f"https://github.com/{repo}/releases/download/v{version}/"
+    extra = extra or {}
+    dl = []
+    if extra.get("installer"):
+        dl.append(f"- **ตัวติดตั้ง (แนะนำ) / Installer (recommended):** [{extra['installer']}]({base}{extra['installer']})"
+                  " — อัปเดตในโปรแกรมได้ · in-app updates")
+    if extra.get("portable"):
+        dl.append(f"- **ไฟล์เดียว ไม่ต้องติดตั้ง / Portable:** [{extra['portable']}]({base}{extra['portable']})")
+    dl.append(f"- **zip:** [{zip_name}]({base}{zip_name}) — แตกไฟล์แล้วดับเบิลคลิก `{NAME}.exe` · "
+              f"unzip and double-click `{NAME}.exe`")
+    return (f"## {NAME} v{version}\n\n"
+            "**ดาวน์โหลด / Download** (Windows 10/11 64-bit)\n" + "\n".join(dl) + "\n\n"
             f"### มีอะไรใหม่\n{notes_th}\n\n### What's new\n{notes_en or notes_th}\n\n"
             "> Windows อาจขึ้น \"Windows protected your PC\" เพราะโปรแกรมยังไม่ได้เซ็นดิจิทัล → "
             "กด *More info* → *Run anyway*  \n"
@@ -110,23 +131,31 @@ def release_notes(version: str, repo: str, notes_th: str, notes_en: str, zip_nam
 
 def repo_readme(repo: str) -> str:
     latest = f"https://github.com/{repo}/releases/latest"
-    return f"""# ⚡ PLC Trainer
+    return f"""# ⚡ Logiq
 
 เกมฝึกเขียนโปรแกรม PLC สำหรับนักเรียนช่างไฟฟ้า/เมคคาทรอนิกส์ — **ใช้ฟรี ไม่มีโฆษณา**
 A free game for learning PLC ladder programming — Thai / English.
 
 ## ⬇ ดาวน์โหลด / Download
-**[รุ่นล่าสุด / Latest release]({latest})** → `PLCTrainer-x.y.z-win64.zip` (Windows 10/11 64-bit)
+**[รุ่นล่าสุด / Latest release]({latest})** (Windows 10/11 64-bit) มี 3 แบบ / three options:
 
-1. แตกไฟล์ zip ไว้ที่ไหนก็ได้ · Unzip anywhere
-2. ดับเบิลคลิก `PLCTrainer.exe` · Double-click `PLCTrainer.exe`
-3. ถ้า Windows เตือน "Windows protected your PC" กด *More info* → *Run anyway* (โปรแกรมยังไม่ได้เซ็นดิจิทัล)
+| ไฟล์ / File | ใช้เมื่อ / When |
+|---|---|
+| `{NAME}-x.y.z-setup.exe` | **แนะนำ** ติดตั้งครั้งเดียว อัปเดตในโปรแกรมได้ · **Recommended**, in-app updates |
+| `{NAME}-x.y.z-portable.exe` | ไฟล์เดียว ไม่ต้องติดตั้ง อัปเดตในโปรแกรมได้ · Single file, no install, in-app updates |
+| `{NAME}-x.y.z-win64.zip` | แตกไฟล์แล้วดับเบิลคลิก `{NAME}.exe` · Unzip and run |
 
-เช็กเวอร์ชันใหม่ได้ในโปรแกรม: ช่วยเหลือ → ℹ เกี่ยวกับ → 🔄 เช็กเวอร์ชันใหม่
-Check for updates in the app: Help → ℹ About → 🔄 Check for updates
+ถ้า Windows เตือน "Windows protected your PC" กด *More info* → *Run anyway* (โปรแกรมยังไม่ได้เซ็นดิจิทัล)
+If Windows SmartScreen warns, click *More info* → *Run anyway* (the app is not code-signed yet).
+
+มีรุ่นใหม่ → ปุ่ม ⬆ ที่แถบบนของโปรแกรม กดแล้วโหลด ตรวจไฟล์ และติดตั้งให้เอง
+New version → a ⬆ button appears in the app's top bar; click it to download, verify and install.
+
+ย้ายมาจาก PLC Trainer รุ่นเก่า: คะแนน/ผังใน `%APPDATA%\\PLCTrainer` จะถูกคัดลอกมาให้เองตอนเปิดครั้งแรก
+Coming from PLC Trainer: scores and panels in `%APPDATA%\\PLCTrainer` are copied over on first launch.
 
 ## ✨ มีอะไรบ้าง / Features
-- 14 ด่าน ตรวจคำตอบจาก**ผล I/O** — เขียน ladder แบบไหนก็ได้ · 14 levels graded by I/O behaviour, any ladder style is fine
+- 16 ด่าน ตรวจคำตอบจาก**ผล I/O** — เขียน ladder แบบไหนก็ได้ · 16 levels graded by I/O behaviour, any ladder style is fine
 - ต่อกับ **GX Simulator3** (GX Works3, โปรเจกต์ RCPU ผ่าน SLMP) หรือใช้ **PLC จำลองในตัว** · Works with GX Simulator3 or the built-in simulated PLC
 - อุปกรณ์สมจริงกว่า 40 ชนิด ลากวางเอง · 40+ realistic drag-and-drop devices
 - กราฟ timing สด, AI วิเคราะห์ข้อผิดพลาด · Live timing chart, mistake analysis
@@ -244,7 +273,7 @@ def main(argv=None) -> int:
         import build_exe
         if build_exe.WORK.exists():
             shutil.rmtree(build_exe.WORK, ignore_errors=True)
-        build_exe.build(True)
+        build_exe.build_all()
     zip_name = f"{NAME}-{__version__}-win64.zip"
     src = DIST / zip_name
     if not src.exists():
@@ -261,11 +290,22 @@ def main(argv=None) -> int:
     dst = out / zip_name
     shutil.copy2(src, dst)
     sha, size = sha256_of(dst), dst.stat().st_size
+    assets, files = {}, {zip_name: sha}
+    for kind, suffix in (("installer", "setup.exe"), ("portable", "portable.exe")):
+        f = DIST / f"{NAME}-{__version__}-{suffix}"
+        if f.exists():
+            shutil.copy2(f, out / f.name)
+            a_sha = sha256_of(out / f.name)
+            assets[kind] = (f.name, a_sha, f.stat().st_size)
+            files[f.name] = a_sha
+        else:
+            print(f"⚠ ไม่มี {f.name} — ผู้ใช้แบบนี้จะอัปเดตในโปรแกรมไม่ได้ (รันโดยไม่ใส่ --skip-build)")
     date = date or dt.date.today().isoformat()
-    (out / "version.json").write_text(json.dumps(version_json(__version__, repo, date, th, en, zip_name, sha, size),
+    (out / "version.json").write_text(json.dumps(version_json(__version__, repo, date, th, en, zip_name, sha, size, assets),
                                                  ensure_ascii=False, indent=2), encoding="utf-8")
-    (out / "SHA256SUMS.txt").write_text(f"{sha}  {zip_name}\n", encoding="utf-8")
-    (out / "RELEASE_NOTES.md").write_text(release_notes(__version__, repo, th, en, zip_name, sha), encoding="utf-8")
+    (out / "SHA256SUMS.txt").write_text("".join(f"{h}  {n}\n" for n, h in files.items()), encoding="utf-8")
+    (out / "RELEASE_NOTES.md").write_text(release_notes(__version__, repo, th, en, zip_name, sha,
+                                                        {k: v[0] for k, v in assets.items()}), encoding="utf-8")
     rdir = Path(a.out) / "repo"
     rdir.mkdir(parents=True, exist_ok=True)
     (rdir / "README.md").write_text(repo_readme(repo), encoding="utf-8")
@@ -275,8 +315,8 @@ def main(argv=None) -> int:
 
     print(f"\n✔ พร้อมปล่อย v{__version__} → {out}")
     print(f"  1) GitHub → {repo} → Releases → Draft a new release → Tag: v{__version__}")
-    print(f"  2) Title: PLC Trainer v{__version__} · คัดข้อความจาก RELEASE_NOTES.md")
-    print(f"  3) แนบไฟล์: {zip_name}, version.json, SHA256SUMS.txt → Publish release")
+    print(f"  2) Title: Logiq v{__version__} · คัดข้อความจาก RELEASE_NOTES.md")
+    print(f"  3) แนบไฟล์: {', '.join(files)}, version.json, SHA256SUMS.txt → Publish release")
     print(f"  4) ตรวจ: .venv\\Scripts\\python.exe tools\\make_release.py --check")
     return 0
 

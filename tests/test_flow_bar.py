@@ -83,7 +83,8 @@ def test_menus(make):
     assert w.levelp.level is w.levelp.levels[1]
     c = QMenu()
     w._fill_connect_menu(c)
-    assert len(c.actions()) == 3
+    assert len(c.actions()) == 4                                  # ในตัว · Mock · GX3 (SLMP) · GX Simulator2
+    assert any("GX Simulator2" in a.text() for a in c.actions())
 
 
 def test_level_text_not_shown_twice(make):

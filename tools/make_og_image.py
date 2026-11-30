@@ -59,16 +59,14 @@ def main() -> Path:
 
     # ข้อความซ้าย
     x = 56
-    bolt = QPainterPath()
-    pts = [(13, 2), (4, 14), (11, 14), (10, 22), (19, 10), (12, 10)]
-    bolt.moveTo(x + pts[0][0] * 2.2, 70 + pts[0][1] * 2.2)
-    for px, py in pts[1:]:
-        bolt.lineTo(x + px * 2.2, 70 + py * 2.2)
-    bolt.closeSubpath()
-    p.fillPath(bolt, QColor(theme.WARN))
+    logo = QImage(str(ROOT / "assets" / "logo.png"))          # tools/make_icon.py: ไอคอน + Logiq + CONTROL LAB
+    if not logo.isNull():
+        p.drawImage(QRectF(x - 4, 56, 64 * logo.width() / logo.height(), 64), logo)
+    else:
+        p.setPen(QColor(theme.TEXT))
+        p.setFont(font(46, True))
+        p.drawText(x, 112, "Logiq")
     p.setPen(QColor(theme.TEXT))
-    p.setFont(font(46, True))
-    p.drawText(x + 52, 112, "PLC Trainer")
 
     p.setFont(font(38, True))
     p.drawText(QRectF(x, 160, 460, 150), Qt.TextWordWrap, "เกมฝึกเขียน PLC\nตรวจคำตอบให้อัตโนมัติ")
@@ -78,7 +76,7 @@ def main() -> Path:
                "ใช้กับ GX Works3 / GX Simulator3\nหรือ PLC จำลองในโปรแกรม\nภาษาไทย / English")
 
     # ป้ายแบบปุ่มในโปรแกรม
-    chips = [("ฟรี", None), ("14 ด่าน", theme.SIGNAL_COLORS["X"]), ("โหมดสอบ", theme.SIGNAL_COLORS["Y"])]
+    chips = [("ฟรี", None), ("16 ด่าน", theme.SIGNAL_COLORS["X"]), ("โหมดสอบ", theme.SIGNAL_COLORS["Y"])]
     cx = x
     p.setFont(font(22, True))
     for text, col in chips:

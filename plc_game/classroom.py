@@ -162,7 +162,7 @@ def export_xlsx(path: Path, levels, students: list[Student] | None = None, data:
             if scores.mock_only(st):              # ตัวเลขคงเดิม (รวม/เรียงได้) บอกที่มาด้วยตัวเอียง + หมายเหตุ
                 cell.font = Font(italic=True, color="868E96")
             if scores.best_plcs(st):
-                cell.comment = Comment(tr("ตรวจกับ: {0}", plc_text(st)), "PLC Trainer")
+                cell.comment = Comment(tr("ตรวจกับ: {0}", plc_text(st)), "Logiq")
     ws.append([])
     ws.append([tr("ตัวเอียงสีเทา = ได้ดาวจาก Mock PLC เท่านั้น (Mock มี ladder บางด่านในตัว) · ชี้ช่องดาวเพื่อดู PLC ที่ใช้ตรวจ")])
     ws.column_dimensions["A"].width = 14
