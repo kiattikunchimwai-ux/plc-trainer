@@ -274,13 +274,20 @@ def build_html() -> str:
             ["FX3U ตัวจริง (FX3U-ENET)", "⚙ รุ่น PLC: FX3U-ENET (MC 1E) · ใส่ IP ของการ์ด"],
             ["Mock PLC", "ทดลองโดยไม่มี PLC — ใช้กับผังอย่างเดียว"]]) + """
 <h3>ต่อ GX Simulator2 (GX Works2) — ใช้ได้ทันที เหมือน GX Simulator3</h3>
-<ol><li>GX Works2: สร้าง/เปิดโปรเจกต์ <b>FXCPU → FX3U/FX3UC</b> (หรือ FX3G/FX3S) เขียน ladder แล้วกด F4 (Convert)</li>
-<li><b>Debug → Start/Stop Simulation</b> — รอจน Write to PLC ขึ้น Completed</li>
-<li>Logiq: ช่อง PLC เลือก <b>GX Simulator2 (GX Works2)</b> → <b>⏻ เชื่อมต่อ</b> (หรือปุ่มเชื่อมต่อ ▸ GX Simulator2)</li>
+<ol><li>GX Works2: สร้าง/เปิดโปรเจกต์ <b>FXCPU → FX3U/FX3UC</b> (หรือ FX3G/FX3S) เขียน ladder แล้วกด <b>F4</b> (Convert)</li>
+<li><b>Debug → Start/Stop Simulation</b> — รอจน Write to PLC ขึ้น <b>Completed</b> และ Simulator อยู่ที่ <b>RUN</b></li>
+<li>Logiq: ⚙ ข้างช่อง PLC → <b>รุ่น PLC = FX3U</b> (X/Y ฐาน 8 — ถ้าเดิมเป็น iQ-R/Q ต้องเปิด Logiq ใหม่)</li>
+<li>ช่อง PLC เลือก <b>GX Simulator2 (GX Works2)</b> → <b>⏻ เชื่อมต่อ</b> (หรือปุ่มเชื่อมต่อ ▸ GX Simulator2) — ไม่ต้องใส่ Host/Port</li>
 <li>กดปุ่มบนผัง → X ใน Simulator เปลี่ยนตาม · Y/D/T/C จาก ladder แสดงบนผังและกราฟ ตรวจด่านได้ตามปกติ</li></ol>
+""" + table(["อาการ", "วิธีแก้"], [
+            ["ไม่เจอ GX Simulator2", "ยังไม่ได้เริ่ม Simulation หรือโปรเจกต์ไม่ใช่ FXCPU"],
+            ["GX Simulator2 ยังไม่พร้อม", "รอ Write to PLC ขึ้น Completed แล้วกดเชื่อมต่ออีกครั้ง"],
+            ["สิทธิ์ไม่พอ", "เปิด Logiq ด้วย Run as administrator"],
+            ["หลุดหลังปิด/เริ่ม Simulation ใหม่", "Simulator ตัวใหม่เป็นคนละ process — กด ⏻ เชื่อมต่อใหม่"],
+            ["X ติดผิดตัว (X10 ขึ้นไป)", "รุ่น PLC ยังเป็นฐาน 16 — ตั้ง FX3U แล้วเปิด Logiq ใหม่"]], "compact") + """
 <div class="note">Logiq อ่าน/เขียนหน่วยความจำของ GX Simulator2 โดยตรง (วิธีจาก NetToGXSim2, MIT) จึงไม่ต้องติดตั้ง MX Component หรือโปรแกรมตัวกลาง ·
-รองรับ X Y M S T C D และ M8000/D8000 ขึ้นไป · ถ้าขึ้นว่าไม่เจอ Simulator ให้เริ่ม Simulation ใน GX Works2 ก่อน ·
-ถ้าขึ้นว่าสิทธิ์ไม่พอ ให้เปิด Logiq ด้วย Run as administrator · โปรเจกต์ Q ใน GX Works2 ยังใช้ทางนี้ไม่ได้ (ใช้ MX Component)</div>"""))
+รองรับ X Y M S T C D, M8000/D8000 ขึ้นไป และตัวนับ 32 บิต C200–C255 · โปรเจกต์ Q ใน GX Works2 ยังใช้ทางนี้ไม่ได้ (ใช้ MX Component) ·
+รายละเอียดทีละขั้นดูคู่มือตั้งค่า ขั้นที่ 8</div>"""))
 
     parts.append(sec("19", "IoT และส่งออกรายงาน", """
 <h3>IoT (แท็บหน้าแรก → IoT)</h3>

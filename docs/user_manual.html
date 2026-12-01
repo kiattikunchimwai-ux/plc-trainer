@@ -149,13 +149,15 @@ table.compact td:first-child { white-space: nowrap; }
 <li><b>เครื่องวัดรอบมอเตอร์ (Tachometer)</b>: เลือกมอเตอร์ที่วัด → ส่งรอบ/นาทีเข้า D (เช่น D60) + บิตเตือนรอบต่ำ/สูงเข้า X</li>
 <li><b>เอ็นโค้ดเดอร์</b>: ผูกกับเพลามอเตอร์ได้ — นับพัลส์ตามรอบจริง (PPR 360 / 1000) ส่งค่าตัวนับเข้า D และบอกทิศหมุน</li></ul></section><section><h2><span class="num">18</span>เชื่อมต่อ PLC รุ่นต่าง ๆ</h2><table class=""><thead><tr><th>ต่อกับ</th><th>ตั้งค่า</th></tr></thead><tbody><tr><td>PLC ในตัว (รัน ladder)</td><td>ไม่ต้องมีอะไรเพิ่ม — เขียนในแท็บ Ladder แล้วกด ▶ รัน Ladder (F4)</td></tr><tr><td>GX Simulator3 / FX5U / Q / iQ-R จริง (SLMP)</td><td>เลือก GX Simulator3 (SLMP) แล้วกด ⚙ ข้างช่อง PLC → <b>รุ่น PLC</b> (ตั้ง frame / พอร์ต / ฐานเลข X Y ให้เอง) · ใส่ IP ของ PLC</td></tr><tr><td>GX Simulator2 (GX Works2) — ในตัว ไม่ต้องลงอะไรเพิ่ม</td><td>เลือก <b>GX Simulator2 (GX Works2)</b> → ⏻ เชื่อมต่อ (โปรเจกต์ FX3U / FX3G / FX3S)</td></tr><tr><td>GX Simulator2 ผ่าน MX Component</td><td>เลือก MX Component (ต้องซื้อ/ติดตั้ง MX Component ของ Mitsubishi และตั้ง Logical Station)</td></tr><tr><td>FX3U ตัวจริง (FX3U-ENET)</td><td>⚙ รุ่น PLC: FX3U-ENET (MC 1E) · ใส่ IP ของการ์ด</td></tr><tr><td>Mock PLC</td><td>ทดลองโดยไม่มี PLC — ใช้กับผังอย่างเดียว</td></tr></tbody></table>
 <h3>ต่อ GX Simulator2 (GX Works2) — ใช้ได้ทันที เหมือน GX Simulator3</h3>
-<ol><li>GX Works2: สร้าง/เปิดโปรเจกต์ <b>FXCPU → FX3U/FX3UC</b> (หรือ FX3G/FX3S) เขียน ladder แล้วกด F4 (Convert)</li>
-<li><b>Debug → Start/Stop Simulation</b> — รอจน Write to PLC ขึ้น Completed</li>
-<li>Logiq: ช่อง PLC เลือก <b>GX Simulator2 (GX Works2)</b> → <b>⏻ เชื่อมต่อ</b> (หรือปุ่มเชื่อมต่อ ▸ GX Simulator2)</li>
+<ol><li>GX Works2: สร้าง/เปิดโปรเจกต์ <b>FXCPU → FX3U/FX3UC</b> (หรือ FX3G/FX3S) เขียน ladder แล้วกด <b>F4</b> (Convert)</li>
+<li><b>Debug → Start/Stop Simulation</b> — รอจน Write to PLC ขึ้น <b>Completed</b> และ Simulator อยู่ที่ <b>RUN</b></li>
+<li>Logiq: ⚙ ข้างช่อง PLC → <b>รุ่น PLC = FX3U</b> (X/Y ฐาน 8 — ถ้าเดิมเป็น iQ-R/Q ต้องเปิด Logiq ใหม่)</li>
+<li>ช่อง PLC เลือก <b>GX Simulator2 (GX Works2)</b> → <b>⏻ เชื่อมต่อ</b> (หรือปุ่มเชื่อมต่อ ▸ GX Simulator2) — ไม่ต้องใส่ Host/Port</li>
 <li>กดปุ่มบนผัง → X ใน Simulator เปลี่ยนตาม · Y/D/T/C จาก ladder แสดงบนผังและกราฟ ตรวจด่านได้ตามปกติ</li></ol>
+<table class="compact"><thead><tr><th>อาการ</th><th>วิธีแก้</th></tr></thead><tbody><tr><td>ไม่เจอ GX Simulator2</td><td>ยังไม่ได้เริ่ม Simulation หรือโปรเจกต์ไม่ใช่ FXCPU</td></tr><tr><td>GX Simulator2 ยังไม่พร้อม</td><td>รอ Write to PLC ขึ้น Completed แล้วกดเชื่อมต่ออีกครั้ง</td></tr><tr><td>สิทธิ์ไม่พอ</td><td>เปิด Logiq ด้วย Run as administrator</td></tr><tr><td>หลุดหลังปิด/เริ่ม Simulation ใหม่</td><td>Simulator ตัวใหม่เป็นคนละ process — กด ⏻ เชื่อมต่อใหม่</td></tr><tr><td>X ติดผิดตัว (X10 ขึ้นไป)</td><td>รุ่น PLC ยังเป็นฐาน 16 — ตั้ง FX3U แล้วเปิด Logiq ใหม่</td></tr></tbody></table>
 <div class="note">Logiq อ่าน/เขียนหน่วยความจำของ GX Simulator2 โดยตรง (วิธีจาก NetToGXSim2, MIT) จึงไม่ต้องติดตั้ง MX Component หรือโปรแกรมตัวกลาง ·
-รองรับ X Y M S T C D และ M8000/D8000 ขึ้นไป · ถ้าขึ้นว่าไม่เจอ Simulator ให้เริ่ม Simulation ใน GX Works2 ก่อน ·
-ถ้าขึ้นว่าสิทธิ์ไม่พอ ให้เปิด Logiq ด้วย Run as administrator · โปรเจกต์ Q ใน GX Works2 ยังใช้ทางนี้ไม่ได้ (ใช้ MX Component)</div></section><section><h2><span class="num">19</span>IoT และส่งออกรายงาน</h2>
+รองรับ X Y M S T C D, M8000/D8000 ขึ้นไป และตัวนับ 32 บิต C200–C255 · โปรเจกต์ Q ใน GX Works2 ยังใช้ทางนี้ไม่ได้ (ใช้ MX Component) ·
+รายละเอียดทีละขั้นดูคู่มือตั้งค่า ขั้นที่ 8</div></section><section><h2><span class="num">19</span>IoT และส่งออกรายงาน</h2>
 <h3>IoT (แท็บหน้าแรก → IoT)</h3>
 <ul><li><b>📱 แดชบอร์ดมือถือ</b>: เปิดแล้วสแกน QR ด้วยมือถือที่ต่อ Wi-Fi เดียวกัน — ดู I/O และกดปุ่มบนผังได้</li>
 <li><b>🏭 Modbus TCP</b> ให้ HMI/SCADA อ่าน-เขียน · <b>☁ MQTT</b> ส่งค่าไป Node-RED/broker</li>

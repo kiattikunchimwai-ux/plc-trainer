@@ -26,7 +26,7 @@ th, td { border: 1px solid #c4ccd6; padding: 5px 8px; vertical-align: top; text-
 th { background: #212830; color: #fff; }
 </style></head><body>
 <header><h1>คู่มือตั้งค่า GX Simulator3</h1>
-<p>สำหรับเชื่อมต่อกับโปรแกรม Logiq ผ่าน SLMP · ทดสอบกับ GX Works3 เวอร์ชัน 1.110Q</p></header>
+<p>สำหรับเชื่อมต่อกับโปรแกรม Logiq ผ่าน SLMP · ทดสอบกับ GX Works3 เวอร์ชัน 1.110Q · ใช้ GX Works2 ดูขั้นที่ 8</p></header>
 <div class="req"><b>สิ่งที่ต้องมี:</b> GX Works3 (มี GX Simulator3 ติดมาด้วย) · โปรแกรม Logiq
 · โปรเจกต์ ladder ตัวอย่าง <code>gx_projects\test_r04.gx3</code> (ตั้งค่าตามคู่มือนี้ไว้แล้ว สามารถเปิดแล้วข้ามไปขั้นที่ 4 ได้เลย)</div>
 <section><h2><span class="num">1</span>เปิดโปรเจกต์และเปลี่ยนชนิด CPU เป็น R04</h2><p>GX Simulator3 จะตอบ SLMP กับโปรแกรมภายนอก <b>เฉพาะโปรเจกต์ RCPU (iQ-R)</b> เท่านั้น
@@ -62,13 +62,45 @@ th { background: #212830; color: #fff; }
                    <b>Enable online change (FTP, MC Protocol)</b></td></tr>
            <tr><td>FX3U-ENET / FX3U-ENET-ADP / FX3GE</td><td>รุ่น = FX3U (MC 1E) · พอร์ต 5551</td>
                <td>FX Configurator-EN หรือ GX Works2: ตั้ง Open Setting เป็น <b>MC Protocol</b>, TCP, binary และอนุญาตเขียนตอน RUN</td></tr>
-           <tr><td>GX Simulator2 / โปรเจกต์ FX5 ใน GX Simulator3</td><td>PLC = <b>MX Component (GX Simulator2 / FX5)</b></td>
-               <td>ติดตั้ง MX Component + <code>pip install pywin32</code> · ตั้ง Logical Station Number = 1 ใน Communication Setup Utility
-                   (ปลายทาง = GX Simulator) แล้วเปิด Simulation ก่อนกดเชื่อมต่อ</td></tr>
+           <tr><td>GX Simulator2 (GX Works2 โปรเจกต์ FX3U / FX3G / FX3S)</td><td>PLC = <b>GX Simulator2 (GX Works2)</b></td>
+               <td>ไม่ต้องตั้งค่าอะไร ไม่ต้องลงโปรแกรมเพิ่ม — ดูขั้นที่ 8</td></tr>
+           <tr><td>โปรเจกต์ FX5 ใน GX Simulator3 / โปรเจกต์ Q ใน GX Simulator2</td><td>PLC = <b>MX Component</b></td>
+               <td>ติดตั้ง MX Component (ของ Mitsubishi) · ตั้ง Logical Station Number = 1 ใน Communication Setup Utility
+                   (ปลายทาง = GX Simulator) แล้วเริ่ม Simulation ก่อนกดเชื่อมต่อ</td></tr>
          </table>
-         <div class="note">💡 ladder จาก GX Works2: Export เป็น CSV แล้วกด <b>นำเข้า CSV</b> ในแท็บ Ladder — คำสั่ง FX3 (ADD, M8000, T200…) แปลงเป็นแบบ FX5 ให้
-         · ส่งกลับใช้ปุ่ม <b>→ GX Works2</b> (เลือก FX3U หรือ Q) โปรแกรมจะบอกคำสั่งที่รุ่นนั้นไม่มี</div>
-         <div class="warn">⚠ รุ่นในขั้นนี้ทดสอบกับตัวจำลองโปรโตคอลในเครื่องแล้ว แต่ยังไม่ได้ทดสอบกับฮาร์ดแวร์จริง — ถ้าเชื่อมต่อไม่ได้ ให้ตรวจ IP/พอร์ต/ไฟร์วอลล์ก่อน</div><div class="imgs"></div></section>
+         <div class="warn">⚠ รุ่นตัวจริง (FX5U / Q / FX3U-ENET) ทดสอบกับตัวจำลองโปรโตคอลในเครื่องแล้ว แต่ยังไม่ได้ทดสอบกับฮาร์ดแวร์จริง — ถ้าเชื่อมต่อไม่ได้ ให้ตรวจ IP/พอร์ต/ไฟร์วอลล์ก่อน</div><div class="imgs"></div></section><section><h2><span class="num">8</span>GX Works2: ต่อ GX Simulator2 ตรง (FX3U / FX3G / FX3S)</h2><p>Logiq อ่าน/เขียนค่าใน GX Simulator2 ได้โดยตรง <b>ไม่ต้องตั้งพารามิเตอร์ ไม่ต้องลง MX Component</b>
+         — ใช้ได้กับโปรเจกต์ <b>FXCPU</b> ใน GX Works2 เท่านั้น</p>
+         <h3>ฝั่ง GX Works2</h3>
+         <ol><li><b>Project → New</b>: Series = <b>FXCPU</b>, Type = <b>FX3U/FX3UC</b> (หรือ FX3G / FX3S), Project Type = Simple Project,
+             Language = Ladder · หรือเปิดโปรเจกต์ FX3 ที่มีอยู่</li>
+         <li>เขียน ladder แล้วกด <b>F4</b> (Convert) ให้ส่วนที่แก้ไม่เป็นสีเทาแล้ว</li>
+         <li><b>Debug → Start/Stop Simulation</b> — รอหน้าต่าง <i>Write to PLC</i> ขึ้น <b>Completed</b> แล้วกด Close</li>
+         <li>หน้าต่าง GX Simulator2 ต้องอยู่ที่ <b>RUN</b> (ไฟ RUN เขียว) — ถ้าอยู่ STOP ให้สลับเป็น RUN</li>
+         <li>(แนะนำ) <b>Online → Monitor → Start Monitoring</b> (F3) เพื่อดูหน้าสัมผัสและค่า T/C เปลี่ยนไปพร้อมกับ Logiq</li></ol>
+         <h3>ฝั่ง Logiq</h3>
+         <ol><li>ปุ่ม ⚙ ข้างช่อง PLC → <b>รุ่น PLC</b> เลือก <b>FX3U</b> (X/Y เป็นเลขฐาน 8: X0–X7, X10…)
+             <br><span class="small">ถ้าเดิมตั้งไว้เป็น iQ-R / Q ต้องเปลี่ยนแล้ว<b>ปิดเปิด Logiq ใหม่</b> ไม่งั้น X10 ขึ้นไปจะชี้ผิดตัว</span></li>
+         <li>ช่อง PLC เลือก <b>GX Simulator2 (GX Works2)</b> แล้วกด <b>⏻ เชื่อมต่อ</b>
+             (หรือปุ่มเชื่อมต่อ ▸ GX Simulator2) — ไม่ต้องใส่ Host / Port</li>
+         <li>ไฟ <b>ONLINE</b> มุมขวาล่างเป็นสีเขียว → กดปุ่มบนผัง แล้วดูว่า X ใน GX Works2 (Monitor) เปลี่ยนตาม และ Y ที่ ladder สั่งแสดงบนผัง</li></ol>
+         <table>
+           <tr><th>อุปกรณ์ที่ใช้ได้</th><th>หมายเหตุ</th></tr>
+           <tr><td>X Y M S</td><td>X/Y เลขฐาน 8 ตาม FX3 · M8000 ขึ้นไป (เช่น M8000, M8013) อ่านได้</td></tr>
+           <tr><td>T C (หน้าสัมผัส + ค่าปัจจุบัน)</td><td>C200–C255 เป็นตัวนับ 32 บิต อ่านค่าได้ครบ</td></tr>
+           <tr><td>D</td><td>D0 ขึ้นไป และ D8000 ขึ้นไป (ค่าพิเศษของระบบ)</td></tr>
+         </table>
+         <div class="note">💡 <b>ปิด Simulation แล้วเปิดใหม่</b> (หรือเขียนโปรแกรมลงใหม่) ให้กด <b>⏻ เชื่อมต่อ</b> ใน Logiq อีกครั้ง
+         เพราะ Simulator ตัวใหม่เป็นคนละ process กับตัวเดิม<br>
+         💡 ladder จาก GX Works2: <b>Edit → Write to CSV File</b> แล้วกด <b>นำเข้า CSV</b> ในแท็บ Ladder — คำสั่ง FX3 (M8000, T200…) แปลงให้เอง
+         · ส่ง ladder ที่วาดใน Logiq กลับไปใช้ปุ่ม <b>→ GX Works2</b> (เลือก FX3U หรือ Q) โปรแกรมจะบอกคำสั่งที่รุ่นนั้นไม่มี</div>
+         <table>
+           <tr><th>อาการ</th><th>วิธีแก้</th></tr>
+           <tr><td>“ไม่เจอ GX Simulator2”</td><td>ยังไม่ได้กด Debug → Start/Stop Simulation หรือโปรเจกต์ไม่ใช่ FXCPU</td></tr>
+           <tr><td>“GX Simulator2 ยังไม่พร้อม”</td><td>Simulator เปิดแล้วแต่ยังเขียนโปรแกรมไม่เสร็จ — รอ Write to PLC ขึ้น Completed แล้วกดเชื่อมต่ออีกครั้ง</td></tr>
+           <tr><td>“สิทธิ์ไม่พอ”</td><td>คลิกขวาไอคอน Logiq → <b>Run as administrator</b></td></tr>
+           <tr><td>“อ่านหน่วยความจำไม่ได้” / หลุดกลางทาง</td><td>Simulator ถูกปิดหรือเริ่มใหม่ — เริ่ม Simulation แล้วกดเชื่อมต่อใหม่</td></tr>
+           <tr><td>กดปุ่มบนผังแล้ว X ใน GX ไม่ติด หรือติดผิดตัว</td><td>ตรวจรุ่น PLC ใน ⚙ ให้เป็น FX3U (ฐาน 8) และ Address ของปุ่มตรงกับ ladder · Simulator ต้องอยู่ RUN</td></tr>
+         </table><div class="imgs"></div></section>
 
     <section class="trouble"><h2><span class="num">?</span>แก้ปัญหาที่พบบ่อย</h2>
     <table>
