@@ -43,6 +43,11 @@ def img(name: str, width: str = "100%") -> str:
     return f'<img src="data:image/png;base64,{data}" style="width:{width}">'
 
 
+def figs(*items) -> str:
+    """ภาพหลายภาพเรียงกันกลางหน้า แทรกในเนื้อหาของขั้นได้"""
+    return '<div class="imgs">' + "".join(f"<figure>{img(n, w)}</figure>" for n, w in items) + "</div>"
+
+
 def build_html() -> str:
     steps = [
         ("1", "เปิดโปรเจกต์และเปลี่ยนชนิด CPU เป็น R04",
@@ -114,13 +119,18 @@ def build_html() -> str:
          <li>เขียน ladder แล้วกด <b>F4</b> (Convert) ให้ส่วนที่แก้ไม่เป็นสีเทาแล้ว</li>
          <li><b>Debug → Start/Stop Simulation</b> — รอหน้าต่าง <i>Write to PLC</i> ขึ้น <b>Completed</b> แล้วกด Close</li>
          <li>หน้าต่าง GX Simulator2 ต้องอยู่ที่ <b>RUN</b> (ไฟ RUN เขียว) — ถ้าอยู่ STOP ให้สลับเป็น RUN</li>
-         <li>(แนะนำ) <b>Online → Monitor → Start Monitoring</b> (F3) เพื่อดูหน้าสัมผัสและค่า T/C เปลี่ยนไปพร้อมกับ Logiq</li></ol>
+         <li>GX Works2 เข้าโหมด Monitor ให้เอง (แท็บขึ้นว่า <i>Monitor Executing</i>) — ถ้าไม่เข้า ใช้ <b>Online → Monitor → Start Monitoring</b> (F3)
+             จะเห็นหน้าสัมผัสและค่า T/C เปลี่ยนไปพร้อมกับ Logiq</li></ol>
+         """ + figs(("g01_new_project.png", "300px"), ("g02_debug_menu.png", "330px")) +
+         figs(("g03_write_done.png", "190px"), ("g04_simulator2.png", "190px")) + """
          <h3>ฝั่ง Logiq</h3>
          <ol><li>ปุ่ม ⚙ ข้างช่อง PLC → <b>รุ่น PLC</b> เลือก <b>FX3U</b> (X/Y เป็นเลขฐาน 8: X0–X7, X10…)
              <br><span class="small">ถ้าเดิมตั้งไว้เป็น iQ-R / Q ต้องเปลี่ยนแล้ว<b>ปิดเปิด Logiq ใหม่</b> ไม่งั้น X10 ขึ้นไปจะชี้ผิดตัว</span></li>
          <li>ช่อง PLC เลือก <b>GX Simulator2 (GX Works2)</b> แล้วกด <b>⏻ เชื่อมต่อ</b>
              (หรือปุ่มเชื่อมต่อ ▸ GX Simulator2) — ไม่ต้องใส่ Host / Port</li>
          <li>ไฟ <b>ONLINE</b> มุมขวาล่างเป็นสีเขียว → กดปุ่มบนผัง แล้วดูว่า X ใน GX Works2 (Monitor) เปลี่ยนตาม และ Y ที่ ladder สั่งแสดงบนผัง</li></ol>
+         """ + figs(("g05_monitor.png", "75%")) + """
+         <p class="small">ภาพบน: Logiq สั่ง X0 ติด → ladder ใน GX Simulator2 สั่ง Y0 ติด (สีน้ำเงิน = ON ในโหมด Monitor)</p>
          <table>
            <tr><th>อุปกรณ์ที่ใช้ได้</th><th>หมายเหตุ</th></tr>
            <tr><td>X Y M S</td><td>X/Y เลขฐาน 8 ตาม FX3 · M8000 ขึ้นไป (เช่น M8000, M8013) อ่านได้</td></tr>
