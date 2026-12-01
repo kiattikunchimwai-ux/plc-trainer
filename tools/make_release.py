@@ -36,6 +36,11 @@ CONFIG = ROOT / "plc_game" / "config.yaml"
 HASHES = ROOT / "plc_game" / "shipped_hashes.json"
 CHANGELOG = ROOT / "CHANGELOG.md"
 DIST = ROOT / "dist"
+# คู่มือ PDF ที่แนบใน release (ชื่อไฟล์ภาษาอังกฤษ — GitHub แปลงชื่อไทยเป็น .) · เว็บลิงก์ไป releases/latest/download/<ชื่อนี้>
+GUIDES = {"Logiq-install-guide-th.pdf": ("คู่มือดาวน์โหลดและติดตั้ง_Logiq.pdf", "คู่มือดาวน์โหลดและติดตั้ง / Download & install guide"),
+          "Logiq-user-manual-th.pdf": ("คู่มือการใช้งาน_Logiq.pdf", "คู่มือการใช้งาน / User manual"),
+          "Logiq-GX-setup-guide-th.pdf": ("คู่มือตั้งค่า_GX_Simulator3.pdf",
+                                          "คู่มือเชื่อม GX Works3 / GX Works2 / PLC จริง — GX & PLC connection guide")}
 URL_LINE = re.compile(r'^update_url:.*$', re.M)
 LATEST_RE = re.compile(r"^https://github\.com/([^/]+/[^/]+)/releases/latest/download/version\.json$")
 
@@ -106,8 +111,8 @@ def version_json(version: str, repo: str, date: str, notes_th: str, notes_en: st
 
 
 def release_notes(version: str, repo: str, notes_th: str, notes_en: str, zip_name: str, sha: str,
-                  extra: dict | None = None) -> str:
-    """extra = {"installer"/"portable": ชื่อไฟล์} — แสดงลิงก์โหลดทุกแบบ."""
+                  extra: dict | None = None, guides: list[str] | None = None) -> str:
+    """extra = {"installer"/"portable": ชื่อไฟล์} — แสดงลิงก์โหลดทุกแบบ · guides = ชื่อไฟล์คู่มือใน GUIDES ที่แนบ."""
     base = f"https://github.com/{repo}/releases/download/v{version}/"
     extra = extra or {}
     dl = []
@@ -118,8 +123,12 @@ def release_notes(version: str, repo: str, notes_th: str, notes_en: str, zip_nam
         dl.append(f"- **ไฟล์เดียว ไม่ต้องติดตั้ง / Portable:** [{extra['portable']}]({base}{extra['portable']})")
     dl.append(f"- **zip:** [{zip_name}]({base}{zip_name}) — แตกไฟล์แล้วดับเบิลคลิก `{NAME}.exe` · "
               f"unzip and double-click `{NAME}.exe`")
+    docs = ""
+    if guides:
+        docs = ("**คู่มือ PDF (ภาษาไทย) / Guides (Thai)**\n"
+                + "".join(f"- [{GUIDES[g][1]}]({base}{g})\n" for g in guides) + "\n")
     return (f"## {NAME} v{version}\n\n"
-            "**ดาวน์โหลด / Download** (Windows 10/11 64-bit)\n" + "\n".join(dl) + "\n\n"
+            "**ดาวน์โหลด / Download** (Windows 10/11 64-bit)\n" + "\n".join(dl) + "\n\n" + docs +
             f"### มีอะไรใหม่\n{notes_th}\n\n### What's new\n{notes_en or notes_th}\n\n"
             "> Windows อาจขึ้น \"Windows protected your PC\" เพราะโปรแกรมยังไม่ได้เซ็นดิจิทัล → "
             "กด *More info* → *Run anyway*  \n"
@@ -300,12 +309,20 @@ def main(argv=None) -> int:
             files[f.name] = a_sha
         else:
             print(f"⚠ ไม่มี {f.name} — ผู้ใช้แบบนี้จะอัปเดตในโปรแกรมไม่ได้ (รันโดยไม่ใส่ --skip-build)")
+    guides = []
+    for asset, (doc, _) in GUIDES.items():
+        f = ROOT / "docs" / doc
+        if f.exists():
+            shutil.copy2(f, out / asset)
+            guides.append(asset)
+        else:
+            print(f"⚠ ไม่มี docs\\{doc} — ลิงก์คู่มือบนเว็บจะเสีย")
     date = date or dt.date.today().isoformat()
     (out / "version.json").write_text(json.dumps(version_json(__version__, repo, date, th, en, zip_name, sha, size, assets),
                                                  ensure_ascii=False, indent=2), encoding="utf-8")
     (out / "SHA256SUMS.txt").write_text("".join(f"{h}  {n}\n" for n, h in files.items()), encoding="utf-8")
     (out / "RELEASE_NOTES.md").write_text(release_notes(__version__, repo, th, en, zip_name, sha,
-                                                        {k: v[0] for k, v in assets.items()}), encoding="utf-8")
+                                                        {k: v[0] for k, v in assets.items()}, guides), encoding="utf-8")
     rdir = Path(a.out) / "repo"
     rdir.mkdir(parents=True, exist_ok=True)
     (rdir / "README.md").write_text(repo_readme(repo), encoding="utf-8")
@@ -316,7 +333,7 @@ def main(argv=None) -> int:
     print(f"\n✔ พร้อมปล่อย v{__version__} → {out}")
     print(f"  1) GitHub → {repo} → Releases → Draft a new release → Tag: v{__version__}")
     print(f"  2) Title: Logiq v{__version__} · คัดข้อความจาก RELEASE_NOTES.md")
-    print(f"  3) แนบไฟล์: {', '.join(files)}, version.json, SHA256SUMS.txt → Publish release")
+    print(f"  3) แนบไฟล์: {', '.join([*files, *guides])}, version.json, SHA256SUMS.txt → Publish release")
     print(f"  4) ตรวจ: .venv\\Scripts\\python.exe tools\\make_release.py --check")
     return 0
 

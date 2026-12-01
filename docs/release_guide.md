@@ -4,7 +4,7 @@
 **ทางลัดด้วย GitHub CLI** (ติดตั้งแล้ว `C:\Program Files\GitHub CLI\gh.exe`, ล็อกอินแล้ว) — หลังรัน make_release:
 ```
 $gh="C:\Program Files\GitHub CLI\gh.exe"; $v="release\v<ver>"
-& $gh release create v<ver> "$v\Logiq-<ver>-setup.exe" "$v\Logiq-<ver>-portable.exe" "$v\Logiq-<ver>-win64.zip" "$v\version.json" "$v\SHA256SUMS.txt" --repo kiattikunchimwai-ux/plc-trainer --title "Logiq v<ver>" --notes-file "$v\RELEASE_NOTES.md" --latest
+& $gh release create v<ver> "$v\Logiq-<ver>-setup.exe" "$v\Logiq-<ver>-portable.exe" "$v\Logiq-<ver>-win64.zip" "$v\version.json" "$v\SHA256SUMS.txt" "$v\Logiq-install-guide-th.pdf" "$v\Logiq-user-manual-th.pdf" "$v\Logiq-GX-setup-guide-th.pdf" --repo kiattikunchimwai-ux/plc-trainer --title "Logiq v<ver>" --notes-file "$v\RELEASE_NOTES.md" --latest
 .venv\Scripts\python.exe -I tools\gh_upload_site.py kiattikunchimwai-ux/plc-trainer release\repo "Release v<ver>"
 .venv\Scripts\python.exe tools\make_release.py --check
 ```

@@ -65,6 +65,16 @@ def test_release_notes_and_readme():
     assert "https://github.com/o/r/releases/download/v1.2.3/Logiq-1.2.3-win64.zip" in notes
     assert "Run anyway" in notes and "Mitsubishi" in notes
     assert "https://github.com/o/r/releases/latest" in mr.repo_readme("o/r")
+    assert "Guides" not in notes                                    # ไม่ได้แนบคู่มือ → ไม่มีหัวข้อคู่มือ
+
+
+def test_release_notes_guides():
+    names = list(mr.GUIDES)
+    notes = mr.release_notes("1.2.3", "o/r", "- ไทย", "- en", "z.zip", "f" * 64, guides=names)
+    for n in names:
+        assert f"https://github.com/o/r/releases/download/v1.2.3/{n}" in notes
+        assert n.isascii() and (mr.ROOT / "docs" / mr.GUIDES[n][0]).exists()
+    assert notes.index("Guides") < notes.index("### มีอะไรใหม่")
 
 
 def _zip(path, files):
